@@ -130,8 +130,8 @@ SLIDE_SPEED = 180    # px/s, reached gradually while sliding down a wall
 THROW_MIN = 300      # px/s of pointer speed at release that counts as a throw
 THROW_SPIN = 14.0    # rad/s, the most spin a throw can put on him
 THROW_THUD = 350     # px/s into an edge before a hit squashes him and raises dust
-CATCH_SPEED = 700    # px/s: reaching a wall or the ceiling slower than this, he holds on
 CATCH_SECS = 0.18    # the swing from where he hit onto the wall
+SPLAT_SPEED = 1800   # px/s into a wall: he still sticks, but dizzy
 DIZZY_KNOCKS = 4000  # px/s of hard hits in one flight, summed, before he lands dizzy
 DIZZY_SECS = 2.6
 JOG_SPEED = 95       # px/s, going after the ball: keener than a stroll
@@ -300,14 +300,16 @@ class Creature:
         self._knocks += sum(speed for _edge, speed in hits if speed > THROW_THUD)
         if any(edge == "floor" for edge, _speed in hits):
             self._knocks += 1           # a floor bounce rules out a later wall catch
-        # Tossed gently at a wall or the ceiling, he grabs hold instead of
-        # bouncing. Only as the first thing he touches: after a hard knock he is
-        # in no state to grab anything, and bounces on down to the floor.
-        soft = [edge for edge, speed in hits if edge != "floor" and speed < CATCH_SPEED]
-        if soft and untouched and self.roam == "border" and self.can_roam:
+        # Thrown at a wall or the ceiling, he sticks where he lands, however hard
+        # - that is where you threw him. Only the first thing he touches: once
+        # he has bounced off the floor he tumbles on down to it.
+        walls = [edge for edge, _speed in hits if edge != "floor"]
+        if walls and untouched and self.roam == "border" and self.can_roam:
             self.flight = None
             self.border_s = self.border.nearest(self.x, self.border_y)
             self._catch = (0.0, self.x, self.border_y, self.angle)
+            if hard > SPLAT_SPEED:
+                self.dizzy_until = now + DIZZY_SECS     # stuck, and seeing stars
             return
         if b.resting:
             self.flight = None

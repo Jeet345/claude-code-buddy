@@ -284,12 +284,13 @@ and **Focus terminal** go back to the terminal the last session ran in, as long 
 window is still open. It is kept in `~/.deck-guy/last_terminal.json`.
 
 **Throw him.** In Whole border mode, drag him and let go while still moving: he flies
-with the speed you flicked him at, spins, bounces off the screen edges and the ceiling
-(squashing and kicking up dust on hard hits) and settles upright on the floor. Stop
-before letting go and it is an ordinary drop. Grab him in mid-air to catch him. Toss him gently at a wall or
-the ceiling and he grabs hold of it instead of bouncing; bang him about hard and he lands
-dizzy, with swirly eyes and a sway, for a couple of seconds. Work that arrives while he is
-flying waits until he lands, and snaps him out of being dizzy. The physics lives in `physics.py`.
+with the speed you flicked him at, spinning. Whatever wall or ceiling he reaches first,
+he sticks to, right where he hit it, with a squash and dust; thrown as hard as he can be,
+he sticks there seeing stars for a moment. Thrown down at the floor instead, he bounces
+about, settles upright, and if it was rough, sits dizzy with swirly eyes for a couple of
+seconds. Stop before letting go and it is an ordinary drop. Grab him in mid-air to catch
+him. Work that arrives while he is flying waits until he lands, and snaps him out of being
+dizzy. The physics lives in `physics.py`.
 
 While he explores the border, other sessions and subagents stay on the floor near his
 home spot. Text stays upright and opens toward the inside of the screen, with the speech

@@ -14,8 +14,9 @@
    old drop. Grabbing him mid-air catches him. Work arriving mid-flight waits for
    the landing; he cannot fall asleep in the air.
 3. Reactions: a rough flight leaves him dizzy (swirl eyes, fading sway) for about
-   2.6s, and work snaps him out of it. Tossed gently at a wall or the ceiling as
-   the first thing he touches, he swings onto it and holds on.
+   2.6s, and work snaps him out of it. Thrown at a wall or the ceiling, he sticks
+   where he hit it, at any speed, as long as it is the first thing he touches (after
+   a floor bounce he tumbles on down); over 1800 px/s he sticks and is dizzy.
 4. The ball (`toy.py`, right-click → Toys → Ball): clay, lit like him, squashes on
    hits and shows its spin. Drag and throw it; only the ball catches clicks.
    Remembered in prefs. A resting ball costs nothing.

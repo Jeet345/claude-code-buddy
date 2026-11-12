@@ -157,7 +157,7 @@ def run(c, secs, now=None):
 
 
 c = creature()
-c.throw(2200, -1500)
+c.throw(2200, 900)             # floor first: he bounces about instead of sticking
 ok("a throw puts him in the air", c.airborne and not c.dragging)
 landings = c.landings
 now = run(c, 0.3)
@@ -195,7 +195,7 @@ ok("he does not fall asleep in mid-air", c.mode != "sleep" and c.airborne)
 
 # a rough flight leaves him dizzy; a gentle one does not
 c = creature()
-c.throw(2600, -2000)
+c.throw(2600, 1800)            # down into the floor first, so he tumbles instead of sticking
 now = run(c, 10)
 ok("a hard throw that bangs him about leaves him dizzy",
    c.dizzy_until > now - 10 and c._knocks > guy.DIZZY_KNOCKS, (c._knocks, c.dizzy_until))
@@ -215,12 +215,12 @@ ok("and his dizziness wears off over time", 0 < c.dizzy < 1, c.dizzy)
 c.set_mode("working")
 ok("work snaps him out of it", c.dizzy == 0)
 
-# tossed gently at a wall, he grabs hold
+# thrown at a wall or the ceiling, he sticks where he lands
 c = creature()
 c.x, c.border_y = W - 300, 450
 c.throw(650, -250)
 now = run(c, 2)
-ok("a gentle toss at a wall ends holding on to it",
+ok("a toss at a wall ends stuck to it",
    not c.airborne and c.border_s is not None and c.border.pose(c.border_s)[3] == "right",
    (c.airborne, c.border_s and c.border.pose(c.border_s)[3]))
 ok("in the wall pose, not half way through the swing",
@@ -229,13 +229,33 @@ c = creature()
 c.x, c.border_y = 800, 300
 c.throw(0, -1100)              # reaches the ceiling at about 540 px/s
 run(c, 2)
-ok("tossed gently up, he hangs from the ceiling",
+ok("tossed up, he hangs from the ceiling",
    c.border_s is not None and c.border.pose(c.border_s)[3] == "ceiling")
 c = creature()
 c.x, c.border_y = W - 300, 450
-c.throw(2400, -100)
+c.throw(1400, -100)
+now = run(c, 3)
+ok("thrown hard at a wall he still sticks, no bounce back",
+   not c.airborne and c.border_s is not None and c.border.pose(c.border_s)[3] == "right")
+ok("and not dizzy from a throw like that", c.dizzy == 0)
+c = creature()
+c.x, c.border_y = W - 300, 450
+c.throw(2600, -100)
+now = run(c, 0.5)
+ok("thrown as hard as he can be, he sticks and sees stars",
+   c.border_s is not None and c.dizzy_until > now)
+c = creature()
+c.x, c.border_y = 800, 400
+c.throw(-2600, -2000)
+run(c, 3)
+ok("thrown at the top-left he sticks up there too",
+   c.border_s is not None and c.border.pose(c.border_s)[3] in ("left", "ceiling"))
+c = creature()
+c.x, c.border_y = 800, H - 300
+c.throw(1000, 1500)
 run(c, 8)
-ok("thrown hard at a wall he bounces off it instead", c.border_s is None and not c.airborne)
+ok("but once he has hit the floor first, he tumbles on down to it",
+   c.border_s is None and not c.airborne)
 c = creature()
 c.x, c.border_y = W - 300, 450
 c.set_mode("working")
@@ -280,7 +300,9 @@ if guy.Gdk.Display.get_default():
         drag(25)
         ok("a fast drag that lets go mid-move throws him", c.flight is not None)
         run(c, 10)
-        ok("and he lands on the floor", not c.airborne and c.border_y is None)
+        ok("and sticks where it carried him, up and to the right",
+           not c.airborne and c.border_s is not None
+           and c.border.pose(c.border_s)[3] in ("right", "ceiling"))
         c.border_s = c.border.floor_distance(d.win_w / 2)
         c.pose_on_border()
         bx, by, bw, bh = c.body_bbox(d.ground_y)
