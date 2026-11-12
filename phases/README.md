@@ -17,6 +17,7 @@ deferred. If a phase cannot state its acceptance criteria, it is not ready to st
 | 6 | [`phase-6-history.md`](phase-6-history.md) — timeline, scrollback, undo shelf | not started |
 | 7 | [`phase-7-ambient.md`](phase-7-ambient.md) — git, CI, budget, personality | not started |
 | 8 | [`phase-8-roaming.md`](phase-8-roaming.md) — screen-border roaming | steps 1–5 built 2026-10-30; optional followers and multiple monitors pending |
+| 9 | [`phase-9-play.md`](phase-9-play.md) — throwing him, and a ball to play with | steps 1–5 built 2026-11-12; optional extra toys pending |
 
 **v1 = phases 1 + 2 + 3, and v1 is built.** Nothing in those depends on unsupported
 behaviour, and nothing in them can break a running Claude Code session.

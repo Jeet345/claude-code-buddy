@@ -270,6 +270,7 @@ he **jumps you to that session's terminal** and waves. Hover him for the readout
 | **Answer prompts from buddy** | hold permission prompts on him while you are elsewhere — off by default, remembered |
 | **Size** | Small / Medium / Large / Huge, applied live and remembered (`--scale` overrides) |
 | **Roam** | Off (bottom strip only) / Along the bottom (wrap between screen edges) / Whole border (climb walls, turn smoothly around corners and walk upside down on the ceiling). Some idle walks become longer strolls; work and prompts bring him back to the floor. Remembered between runs |
+| **Toys → Ball** | drop a clay ball in. Drag it, flick it to throw it: it bounces off the screen edges and rolls to a stop. When he has nothing to do he watches it, jogs over and kicks it, and hops when a kick bounces well; throw it at him hard and it knocks him off his feet. Remembered |
 | Focus terminal | do it now, without clicking — still there when the click is turned off |
 | Wave / Jump! / Nap now | play a state on demand |
 | Headphones on | skip the 20s wait and put them on now |
@@ -281,6 +282,14 @@ he **jumps you to that session's terminal** and waves. Hover him for the readout
 With no session running (it finished, he is napping, or the daemon restarted) the click
 and **Focus terminal** go back to the terminal the last session ran in, as long as that
 window is still open. It is kept in `~/.deck-guy/last_terminal.json`.
+
+**Throw him.** In Whole border mode, drag him and let go while still moving: he flies
+with the speed you flicked him at, spins, bounces off the screen edges and the ceiling
+(squashing and kicking up dust on hard hits) and settles upright on the floor. Stop
+before letting go and it is an ordinary drop. Grab him in mid-air to catch him. Toss him gently at a wall or
+the ceiling and he grabs hold of it instead of bouncing; bang him about hard and he lands
+dizzy, with swirly eyes and a sway, for a couple of seconds. Work that arrives while he is
+flying waits until he lands, and snaps him out of being dizzy. The physics lives in `physics.py`.
 
 While he explores the border, other sessions and subagents stay on the floor near his
 home spot. Text stays upright and opens toward the inside of the screen, with the speech

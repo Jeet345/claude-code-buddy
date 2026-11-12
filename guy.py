@@ -46,6 +46,9 @@ import costume  # noqa: E402
 from sprites import COSTUMES, TOOL_COSTUME  # noqa: E402
 
 import layout  # noqa: E402
+import physics  # noqa: E402
+import play  # noqa: E402
+import toy  # noqa: E402
 import roam  # noqa: E402
 import prices  # noqa: E402
 import windows  # noqa: E402
@@ -124,6 +127,14 @@ STROLL_SECS = (8.0, 18.0)
 SETTLE_SPEED = 120    # px/s he walks back on screen if work catches him mid-wrap
 TRICK_CHANCE = 0.22  # occasional idle decisions become a border trick
 SLIDE_SPEED = 180    # px/s, reached gradually while sliding down a wall
+THROW_MIN = 300      # px/s of pointer speed at release that counts as a throw
+THROW_SPIN = 14.0    # rad/s, the most spin a throw can put on him
+THROW_THUD = 350     # px/s into an edge before a hit squashes him and raises dust
+CATCH_SPEED = 700    # px/s: reaching a wall or the ceiling slower than this, he holds on
+CATCH_SECS = 0.18    # the swing from where he hit onto the wall
+DIZZY_KNOCKS = 4000  # px/s of hard hits in one flight, summed, before he lands dizzy
+DIZZY_SECS = 2.6
+JOG_SPEED = 95       # px/s, going after the ball: keener than a stroll
 FULLSCREEN_POLL = 1.0         # secs between full-screen checks while awake
 FULLSCREEN_POLL_ASLEEP = 4.0  # and while he sleeps
 DEFAULT_SCALE = 4
@@ -165,6 +176,12 @@ class Creature:
         self.angle = 0.0
         self._fall_speed = 0.0
         self._dropping = False
+        self.flight = None        # a physics.Body while he is thrown
+        self._catch = None        # (t, x, y, angle) while he swings onto a wall he hit
+        self._target_x = None     # walk_to: where he is headed
+        self.arrived = False      # and that he got there, until someone reads it
+        self._knocks = 0.0        # how hard this flight has hit things, summed
+        self.dizzy_until = 0.0
         self._join_border = False
         self.dragging = False
         self.roam_action = None
@@ -197,7 +214,7 @@ class Creature:
 
     def _work_anim(self):
         """Costume animation if we have art for it, plain busy loop otherwise."""
-        if self._dropping:
+        if self.airborne:
             return "idle"
         if self.costume and self.sp.has(self.costume):
             return self.costume
@@ -238,7 +255,91 @@ class Creature:
 
     @property
     def falling(self):
-        return self._dropping
+        """In the air for any reason: dropping off the border or thrown."""
+        return self.airborne
+
+    @property
+    def airborne(self):
+        return self._dropping or self.flight is not None or self._catch is not None
+
+    def throw(self, vx, vy):
+        """Let go of him moving: he flies, spins, bounces off the screen edges
+        and lands on the floor (`physics`)."""
+        self.dragging = False
+        self.border_s = None
+        self._stroll = self._join_border = False
+        self._knocks = 0.0
+        self.dizzy_until = 0.0
+        self._target_x = None
+        if self.mode == "patrol":
+            self.mode = "idle"
+            self._play("idle")
+        self.flight = physics.Body(
+            self.x, self.border_y, self.sp.w / 2, self.sp.h / 2, vx, vy,
+            spin=max(-THROW_SPIN, min(THROW_SPIN, vx * 0.006)), angle=self.angle,
+            restitution=0.42, friction=0.45)
+
+    @property
+    def dizzy(self):
+        """0..1, how dizzy he still is: 1 just after landing, 0 once it wears off."""
+        left = self.dizzy_until - time.time()
+        return max(0.0, min(1.0, left / DIZZY_SECS))
+
+    def _update_flight(self, dt, now):
+        world = physics.World(EDGE_MARGIN, GROUND_MARGIN, self.wrap_w - EDGE_MARGIN,
+                              self.border.height - GROUND_MARGIN)
+        b = self.flight
+        hits = world.step(b, dt)
+        self.x, self.border_y, self.angle = b.x, b.y, b.angle
+        self.facing = 1 if b.vx >= 0 else -1
+        untouched = not self._knocks
+        hard = max((speed for _edge, speed in hits), default=0.0)
+        if hard > THROW_THUD:
+            self.landings += 1          # the rig squashes and kicks up dust
+            self.impact = min(1.0, hard / 1600)
+        self._knocks += sum(speed for _edge, speed in hits if speed > THROW_THUD)
+        if any(edge == "floor" for edge, _speed in hits):
+            self._knocks += 1           # a floor bounce rules out a later wall catch
+        # Tossed gently at a wall or the ceiling, he grabs hold instead of
+        # bouncing. Only as the first thing he touches: after a hard knock he is
+        # in no state to grab anything, and bounces on down to the floor.
+        soft = [edge for edge, speed in hits if edge != "floor" and speed < CATCH_SPEED]
+        if soft and untouched and self.roam == "border" and self.can_roam:
+            self.flight = None
+            self.border_s = self.border.nearest(self.x, self.border_y)
+            self._catch = (0.0, self.x, self.border_y, self.angle)
+            return
+        if b.resting:
+            self.flight = None
+            self.border_y = None
+            self.angle = 0.0
+            self.x = self.home_x = self.clamp(self.x)
+            if self._knocks > DIZZY_KNOCKS:
+                self.dizzy_until = now + DIZZY_SECS
+                print(f"dizzy after {self._knocks:.0f} px/s of knocks", flush=True)
+            if self.mode == "working":
+                self.puff_until = time.time() + PUFF_SECS
+                self._play(self._work_anim())
+
+    def _update_catch(self, dt):
+        """Swing from where he hit onto the border pose, rather than snap to it."""
+        t, x0, y0, a0 = self._catch
+        t = min(1.0, t + dt / CATCH_SECS)
+        x1, y1, a1, _edge = self.border.pose(self.border_s)
+        k = 1 - (1 - t) ** 3
+        turn = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi
+        self.x, self.border_y = x0 + (x1 - x0) * k, y0 + (y1 - y0) * k
+        self.angle = a0 + turn * k
+        hw, hh = self.rotated_half()     # turning, his corners swing out: keep them on screen
+        self.x = min(max(self.x, hw + EDGE_MARGIN), self.wrap_w - hw - EDGE_MARGIN)
+        self.border_y = min(max(self.border_y, hh + GROUND_MARGIN),
+                            self.border.height - hh - GROUND_MARGIN)
+        self._catch = (t, x0, y0, a0)
+        if t >= 1.0:
+            self._catch = None
+            self.pose_on_border()
+            self.landings += 1
+            self.impact = 0.25
 
     @property
     def trick_t(self):
@@ -283,6 +384,8 @@ class Creature:
             self.dragging = True
             self.border_s = None
             self._dropping = False
+            self.flight = self._catch = None          # caught in mid-air
+            self._target_x = None
             self.y_off = 0.0
 
     def release(self, stick):
@@ -300,7 +403,7 @@ class Creature:
     def return_to_floor(self):
         """Release the border without teleporting or losing a work event."""
         self.cancel_roam_action()
-        if self.border_y is None or self._dropping or self.dragging:
+        if self.border_y is None or self.airborne or self.dragging:
             return
         self.border_s = None
         self._stroll = False
@@ -354,7 +457,7 @@ class Creature:
                 and math.cos(self.angle) < -0.98)
 
     def available_tricks(self):
-        if (self.roam != "border" or not self.border or self.dragging or self._dropping
+        if (self.roam != "border" or not self.border or self.dragging or self.airborne
                 or self.roam_action or self.mode not in ("idle", "patrol")):
             return ()
         if self.border_y is None or (self.border_s is not None and abs(self.angle) < 0.02):
@@ -472,8 +575,10 @@ class Creature:
         self._enter(mode, duration)
 
     def _enter(self, mode, duration=0.0):
+        self._target_x = None
         if mode != "idle":
             self.cancel_roam_action()
+            self.dizzy_until = 0.0      # anything that needs him snaps him out of it
         if mode in ("working", "jump", "error"):
             self.return_to_floor()
         if mode != self.mode:
@@ -572,6 +677,14 @@ class Creature:
         if self.dragging:
             self._advance(dt)
             return
+        if self.flight is not None:
+            self._advance(dt)
+            self._update_flight(dt, now)
+            return
+        if self._catch is not None:
+            self._advance(dt)
+            self._update_catch(dt)
+            return
         if self.roam_action:
             self._update_roam_action(dt, now)
         elif self.mode == "jump":
@@ -607,7 +720,7 @@ class Creature:
 
         # Fall asleep when nothing has poked him for a while.
         if (self.mode in ("idle", "patrol") and now - self.last_activity > self.idle_secs
-                and not self.roam_action and not self._dropping and not self.dragging):
+                and not self.roam_action and not self.airborne and not self.dragging):
             if self.on_wall:
                 # nobody naps sideways: slide down first, or let go and drop
                 if not self.start_roam_action("slide", now):
@@ -642,8 +755,8 @@ class Creature:
         self._enter(nxt)
 
     def _update_idle(self, dt, now):
-        if self._dropping:
-            self._advance(dt)
+        if self.airborne or self.dizzy_until > now:
+            self._advance(dt)       # too dizzy to wander off anywhere
             return
         if self.anim == "blink" and self._advance(dt):
             self._play("idle")
@@ -668,16 +781,17 @@ class Creature:
                     self.start_patrol(now, random.uniform(1.5, 4.0))
 
     def start_patrol(self, now, secs, direction=None, stroll=False):
-        if self.dragging or self._dropping:
+        if self.dragging or self.airborne:
             return
         self.cancel_roam_action()
+        self._target_x = None
         self.mode = "patrol"
         self._stroll = stroll and bool(self.wrap_w)
         self._dir = direction or random.choice((-1, 1))
         self.facing = self._dir
         self._patrol_until = now + secs
         self._play("patrol")
-        if self.roam == "border" and self.border and not self._dropping:
+        if self.roam == "border" and self.border and not self.airborne:
             if self.border_s is not None or self._stroll:
                 if self.border_s is None:
                     distance = self.border.floor_distance(self.x)
@@ -689,8 +803,42 @@ class Creature:
                 if self.border_s is not None:
                     self.pose_on_border()
 
+    def walk_to(self, x, now):
+        """Jog to x along the floor (to the ball, say), then stand there and set
+        `arrived`. Only from standing on the floor; the target can move on the way."""
+        if self.mode not in ("idle", "patrol") or self.airborne or self.dragging:
+            return False
+        if self.border_s is not None:
+            if abs(self.angle) > 0.02:
+                return False             # on a wall or the ceiling: not from there
+            self.border_s = self.border_y = None   # the floor straight is plain floor
+            self.angle = 0.0
+        self.cancel_roam_action()
+        self._stroll = self._join_border = False
+        self._target_x = self.clamp(x)
+        self.arrived = False
+        if self.mode != "patrol":
+            self.mode = "patrol"
+            self._play("patrol")
+        self._patrol_until = now + 15
+        return True
+
+    def _update_walk_to(self, dt, now):
+        delta = self._target_x - self.x
+        self.facing = self._dir = 1 if delta >= 0 else -1
+        self.x += math.copysign(min(abs(delta), JOG_SPEED * dt), delta)
+        if abs(self._target_x - self.x) < 0.5 or now > self._patrol_until:
+            self._target_x = None
+            self.arrived = abs(delta) <= JOG_SPEED * dt + 0.5
+            self.mode = "idle"
+            self._next_decision = now + random.uniform(4, 9)
+            self._play("idle")
+
     def _update_patrol(self, dt, now):
         self._advance(dt)
+        if self._target_x is not None:
+            self._update_walk_to(dt, now)
+            return
         if self._join_border and self.roam == "border" and self.border:
             distance = self.border.floor_distance(self.x)
             target = self.border.pose(distance)[0]
@@ -956,6 +1104,14 @@ class Deck(Gtk.Window):
         self._bubble_until = 0.0
         self._hover = False
         self._quiet_hover = False     # set by a press, cleared when the pointer leaves
+        self._throw = physics.Tracker()   # the drag's recent path, for a throw
+        self._ball_grab = None            # pointer offset while the ball is held
+        self.playmate = play.Playmate()
+        self._play_x = None               # his x last tick, for how fast he moved into it
+        self._play_happy_until = 0.0
+        self.ball = None
+        if prefs0.get("ball"):
+            self.set_ball(True)
         prefs = self._load_prefs()
         # Turning the bubble off leaves the hover panel working, so the
         # information is still one hover away rather than gone.
@@ -1091,6 +1247,9 @@ class Deck(Gtk.Window):
         self._place_window()
         if self.creature.border_s is None:
             self.creature.x = self.creature.clamp(self.creature.x)
+        if self.ball is not None:        # a new ball at the new size, dropped in again
+            self.set_ball(False)
+            self.set_ball(True)
         self._last_key = None
         self.queue_draw()
         self._save_prefs()
@@ -1154,7 +1313,8 @@ class Deck(Gtk.Window):
                           "click_focus": self.click_focus,
                           "approve": self.approvals.enabled,
                           "scale": self.sp.scale,
-                          "roam": self.roam})
+                          "roam": self.roam,
+                          "ball": self.ball is not None})
             PREFS.write_text(json.dumps(prefs, indent=2))
         except OSError:
             pass
@@ -1671,6 +1831,9 @@ class Deck(Gtk.Window):
         self.creature.update(dt, now)
         self.update_face(now)
         self.rig.update(dt, self.creature)
+        if self.ball is not None:
+            self.ball.step(self._ball_world(), dt)
+            self.update_play(now, dt)
         self.update_others(dt)
         self.poll_focus(now)
         self.update_pop(dt)
@@ -1708,7 +1871,10 @@ class Deck(Gtk.Window):
         self._seq = getattr(self, "_seq", 0) + 1
         moving = 0 if c.mode == "sleep" else self._seq
         others = self.other_rects()
-        key = (c.anim, c.frame, c.facing, bbox, phase, readout, moving, tuple(others))
+        ball = self.ball.rect() if self.ball else None
+        if self.ball and self.ball.moving:
+            ball = ball + (round(self.ball.body.angle, 2), round(self.ball.squash, 3))
+        key = (c.anim, c.frame, c.facing, bbox, phase, readout, moving, tuple(others), ball)
         if key != getattr(self, "_last_key", None):
             self._last_key = key
             body_pad = max(90, self.sp.scale * 16 + 40) if c.mode == "sleep" else 90
@@ -1725,8 +1891,15 @@ class Deck(Gtk.Window):
                 self.queue_draw_area(r[0] - padx, r[1] - pady, r[2] + padx * 2, r[3] + pady + 4)
             for r in set(self._last_others) | set(others):
                 self.queue_draw_area(r[0] - 30, r[1] - 16, r[2] + 60, r[3] + 20)
+            balls = [self.ball.rect(pad=6)] if self.ball else []
+            for r in getattr(self, "_last_balls", []) + balls:
+                # and down to the floor, where its shadow is
+                self.queue_draw_area(r[0] - r[2] // 2, r[1], r[2] * 2,
+                                     max(r[3], self.win_h - r[1]))
+            self._last_balls = balls
             if (bbox != self._last_bbox or rect != self._last_readout
-                    or others != self._last_others):
+                    or others != self._last_others or balls != getattr(self, "_shape_balls", None)):
+                self._shape_balls = balls
                 self._update_input_shape(bbox, rect, others)
             self._last_bbox = bbox
             self._last_readout = rect
@@ -1735,7 +1908,7 @@ class Deck(Gtk.Window):
         # Tick only as fast as the current posture needs. Motion wants 30Hz; standing
         # still only has to outrun the animation's own fps, and sleeping barely that.
         want = (TICK_HZ if c.dragging or c.falling or c.roam_action
-                else MODE_HZ.get(c.mode, TICK_HZ))
+                or (self.ball and self.ball.moving) else MODE_HZ.get(c.mode, TICK_HZ))
         if want != getattr(self, "_hz", TICK_HZ):
             self._hz = want
             GLib.timeout_add(1000 // want, self.tick)
@@ -1825,6 +1998,12 @@ class Deck(Gtk.Window):
                 expression = "curious"
             elif c.roam_action in ("slide", "drop") or c.falling:
                 expression = "surprised"
+            elif c.dizzy > 0:
+                expression = "dizzy"
+            elif self._play_happy_until > now:
+                expression = "happy"
+            elif self.playmate.chasing:
+                expression = "determined"
         # Nothing to do and nobody asking: headphones on until there is.
         # Sleep, a session starting work, or a prompt all take them off.
         listening = (expression is None and c.mode in ("idle", "patrol")
@@ -1844,6 +2023,12 @@ class Deck(Gtk.Window):
             dx = (px - (bx + bw / 2)) / max(1.0, bw * 1.5) * c.facing
             dy = (py - (by + bh * 0.45)) / max(1.0, bh * 1.5)
             face.look(dx, dy, hold=0.3)
+        elif self.ball and (self.ball.moving or self.playmate.chasing):
+            # he watches it go
+            bx, by, bw, bh = c.bbox(self.ground_y)
+            dx = (self.ball.x - (bx + bw / 2)) / max(1.0, bw * 2.5) * c.facing
+            dy = (self.ball.y - (by + bh * 0.45)) / max(1.0, bh * 2.5)
+            face.look(max(-1.0, min(1.0, dx)), max(-1.0, min(1.0, dy)), hold=0.3)
         elif c.roam_action == "peek" and c.roam_phase == "hold":
             face.look(0.85, math.sin(c.trick_t * 2) * 0.35, hold=0.3)
 
@@ -2031,6 +2216,8 @@ class Deck(Gtk.Window):
             region.union(cairo.RectangleInt(rx, ry, rw, rh))
         for ox, oy, ow, oh in others:
             region.union(cairo.RectangleInt(ox, oy, ow, oh))
+        if self.ball:
+            region.union(cairo.RectangleInt(*self.ball.rect()))
         win.input_shape_combine_region(region, 0, 0)
 
     # ------------------------------------------------------------------- draw
@@ -2114,6 +2301,8 @@ class Deck(Gtk.Window):
             self._draw_body(cr, c, now)
             cr.restore()
 
+        if self.ball:
+            self.ball.draw(cr, self.ground_y)
         self.draw_context_pip(cr, c)
         self.draw_alert_badge(cr, c, now)
         self.draw_others(cr, now)
@@ -2283,6 +2472,12 @@ class Deck(Gtk.Window):
             self._press_btn = self._card_button(ev.x, ev.y)
             print(f"card press {self._press_btn} at ({ev.x:.0f},{ev.y:.0f})", flush=True)
             return True
+        if ev.button == 1 and self.ball and self.ball.contains(ev.x, ev.y):
+            self._ball_grab = (self.ball.x - ev.x, self.ball.y - ev.y)
+            self._throw.clear()
+            self._throw.add(time.time(), self.ball.x, self.ball.y)
+            self.ball.hold(self.ball.x, self.ball.y)
+            return True
         if ev.button == 1 and self._avatar_at(ev.x, ev.y):
             self._press_btn = "avatar:" + self._avatar_at(ev.x, ev.y)
             return True
@@ -2290,6 +2485,7 @@ class Deck(Gtk.Window):
             # A click or a drag is not a request to read about him: the hover
             # panel stays down until the pointer has left him and come back.
             self._quiet_hover = True
+            self._throw.clear()
             c = self.creature
             _bx, by, _bw, bh = c.body_bbox(self.ground_y)
             self._drag = (ev.x_root, getattr(ev, "y_root", 0.0), c.x, by + bh / 2)
@@ -2302,6 +2498,14 @@ class Deck(Gtk.Window):
         return True
 
     def on_motion(self, _w, ev):
+        if self._ball_grab:
+            gx, gy = self._ball_grab
+            r = self.ball.r
+            x = min(max(ev.x + gx, r), self.win_w - r)
+            y = min(max(ev.y + gy, r), self.ground_y - r)
+            self.ball.hold(x, y)
+            self._throw.add(time.time(), x, y)
+            return True
         if self._drag:
             root_x, root_y, start_x, start_y = self._drag
             dx, dy = ev.x_root - root_x, getattr(ev, "y_root", root_y) - root_y
@@ -2315,6 +2519,7 @@ class Deck(Gtk.Window):
                 c.x = max(hx + EDGE_MARGIN, min(self.win_w - hx - EDGE_MARGIN, start_x + dx))
                 c.border_y = max(hy + GROUND_MARGIN,
                                  min(self.win_h - hy - GROUND_MARGIN, start_y + dy))
+                self._throw.add(time.time(), c.x, c.border_y)
             else:
                 c.x = c.clamp(start_x + dx)
             c.home_x = c.clamp(c.x)
@@ -2324,7 +2529,8 @@ class Deck(Gtk.Window):
         self._pointer = (ev.x, ev.y, time.time())
         self._card_hot = self._card_button(ev.x, ev.y)
         self._hover_sid = self._avatar_at(ev.x, ev.y)
-        self._hover = self._hover_sid is None
+        on_ball = bool(self.ball and self.ball.contains(ev.x, ev.y))
+        self._hover = self._hover_sid is None and not on_ball
         return True
 
     def on_leave(self, _w, _ev):
@@ -2336,6 +2542,11 @@ class Deck(Gtk.Window):
         return True
 
     def on_release(self, _w, ev):
+        if self._ball_grab:
+            self._ball_grab = None
+            vx, vy = self._throw.velocity(time.time())
+            self.ball.throw(vx, vy)        # a still pointer lets go of a still ball
+            return True
         pressed, self._press_btn = self._press_btn, ""
         if pressed.startswith("avatar:"):
             sid = pressed.split(":", 1)[1]
@@ -2354,8 +2565,13 @@ class Deck(Gtk.Window):
                 c = self.creature
                 c.dragging = False
                 if self.roam == "border":
-                    # near an edge he grabs hold of it; out in the open he drops
-                    c.release(stick=self.sp.h)
+                    vx, vy = self._throw.velocity(time.time())
+                    if math.hypot(vx, vy) > THROW_MIN:
+                        c.throw(vx, vy)
+                        print(f"thrown at {math.hypot(vx, vy):.0f} px/s", flush=True)
+                    else:
+                        # near an edge he grabs hold of it; out in the open he drops
+                        c.release(stick=self.sp.h)
                 self._save_home()
                 if (not c.can_roam
                         or self.alerts.pending() or self.approvals.current()):
@@ -2417,6 +2633,77 @@ class Deck(Gtk.Window):
             pass
         print("quit by menu; --ensure will leave him alone until asked", flush=True)
         Gtk.main_quit()
+
+    def set_ball(self, on):
+        """Right-click -> Toys -> Ball. It drops in from the top, near him."""
+        if on and self.ball is None:
+            x = self.creature.x + random.choice((-1, 1)) * random.uniform(150, 300)
+            r = toy.RADIUS * self.sp.scale
+            self.ball = toy.Ball(self.sp.scale, min(max(x, r), self.win_w - r), r + 4)
+        elif not on and self.ball is not None:
+            r = self.ball.rect(pad=6)
+            self.queue_draw_area(r[0], r[1], r[2], self.win_h - r[1])
+            self.ball = None
+            self._ball_grab = None
+        self._last_key = None
+
+    def update_play(self, now, dt):
+        """He and the ball bump into each other, and sometimes he goes and kicks it."""
+        ball, c, s = self.ball, self.creature, self.sp.scale
+        moved = (c.x - self._play_x) / dt if self._play_x is not None and dt > 0 else 0.0
+        self._play_x = c.x
+        if not ball.held:
+            y = c.border_y if c.border_y is not None else self.ground_y - self.sp.h / 2 - c.y_off
+            cx, cy, cr = play.body_circle(c.x, y, c.angle, s)
+            if c.flight:
+                hvx, hvy = c.flight.vx, c.flight.vy
+            else:
+                hvx, hvy = (moved if abs(moved) < 400 else 0.0), 0.0   # a drag is not a run
+            # he can be knocked over only when he is free to be: not at work,
+            # not held, not hanging on a wall
+            movable = (c.flight is not None or (c.can_roam and not c.dragging and not c.airborne
+                                                 and (c.border_s is None or abs(c.angle) < 0.02)))
+            dvx, dvy, hit = play.collide(ball.body, cx, cy, cr, hvx, hvy, movable)
+            if hit > 150:
+                ball.hits += 1
+                self.rig.jiggle.nudge(min(10.0, hit / 120))
+            if c.flight is not None:
+                c.flight.vx += dvx
+                c.flight.vy += dvy
+            elif math.hypot(dvx, dvy) > play.KNOCK_SPEED:
+                if c.border_y is None:
+                    c.border_y = self.ground_y - self.sp.h / 2
+                c.border_s = None
+                c.throw(dvx * 1.5, min(dvy, 0.0) - 260)    # a bump, up and away
+                print(f"knocked over by the ball at {hit:.0f} px/s", flush=True)
+
+        # Arrival first: otherwise the chase, still on, sends him walking again.
+        if c.arrived:
+            c.arrived = False
+            if self.playmate.chasing:
+                vx, vy = self.playmate.arrived(now, ball, c.x, s)
+                c.facing = 1 if vx > 0 else -1
+                ball.push(vx, vy)
+                self.rig.drift.nudge(c.facing * 60.0)    # a lunge into the kick
+                self.rig.jiggle.nudge(6.0)
+                self._play_happy_until = now + 1.6
+                print(f"kicked the ball at {math.hypot(vx, vy):.0f} px/s", flush=True)
+
+        free = (c.mode in ("idle", "patrol") and not c.airborne and not c.dragging
+                and c.dizzy == 0 and not c.roam_action
+                and (c.border_s is None or abs(c.angle) < 0.02)
+                and not self.alerts.pending() and not self.approvals.current())
+        act = self.playmate.update(now, ball, free, c.x, s)
+        if act and act[0] == "go":
+            if c._target_x is None or abs(c._target_x - c.clamp(act[1])) > 1:
+                c.walk_to(act[1], now)
+        elif act and act[0] == "stop" and c._target_x is not None:
+            c.set_mode("idle")
+        elif act and act[0] == "cheer":
+            c.set_mode("jump", 0)
+
+    def _ball_world(self):
+        return physics.World(0, 0, self.win_w, self.ground_y)
 
     def go_stroll(self):
         """Menu: a stroll now, so the wrap can be seen without waiting for one."""
@@ -2481,6 +2768,14 @@ class Deck(Gtk.Window):
             roams.append(item)
         roam_item.set_submenu(roams)
         m.append(roam_item)
+        toys_item = Gtk.MenuItem(label="Toys")
+        toys = Gtk.Menu()
+        ball = Gtk.CheckMenuItem(label="Ball")
+        ball.set_active(self.ball is not None)
+        ball.connect("toggled", lambda it: (self.set_ball(it.get_active()), self._save_prefs()))
+        toys.append(ball)
+        toys_item.set_submenu(toys)
+        m.append(toys_item)
         m.append(Gtk.SeparatorMenuItem())
 
         items = [

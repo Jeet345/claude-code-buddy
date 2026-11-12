@@ -529,8 +529,13 @@ class Rig:
         elif getattr(creature, "roam_action", None) == "drop":
             self.offsets["stretch"] = -0.08
             self.offsets["arm_l_raise"] = self.offsets["arm_r_raise"] = 0.6
-        elif getattr(creature, "_dropping", False):
+        elif getattr(creature, "falling", False):
             self.offsets["arm_l_raise"] = self.offsets["arm_r_raise"] = 1.1
+        elif getattr(creature, "dizzy", 0) > 0:
+            # a slow, shrinking sway, and a lean that goes the other way
+            d = creature.dizzy
+            self.offsets["tilt"] = 7.0 * d * math.sin(self.t * 5.0)
+            self.offsets["bob"] = 0.6 * d * math.sin(self.t * 10.0)
 
         if self.writing > 0.3:
             # typing: quick alternating taps, out of phase hand to hand
