@@ -98,7 +98,7 @@ check("opus 5 input rate", prices.table("claude-opus-5")["in"], 5.00)
 check("fast mode is a different rate",
       prices.table("claude-opus-5", "fast")["in"], 10.00)
 check("fast mode only where it exists",
-      prices.table("claude-sonnet-5", "fast")["in"], 3.00)
+      prices.table("claude-sonnet-5", "fast")["in"], 2.00)
 check("unknown model falls back", prices.table("claude-9")["in"], DEFAULT_IN := 5.00)
 ok("unknown model is flagged", not prices.known("claude-9"))
 ok("known model is not", prices.known("claude-sonnet-5"))
@@ -113,6 +113,9 @@ u5 = assistant(inp=1000, read_=40000, create=8000, out=2000, ttl="5m")["message"
 near("5m cache writes cost less than 1h",
      prices.cost(u5, "claude-opus-5"), 0.155 - 0.080 + 0.050, 1e-9)
 
+near("haiku 5.5, short prompt", prices.cost({"input_tokens": 100_000}, "claude-haiku-5-5"), 0.01, 1e-9)
+near("haiku 5.5, long prompt, cache counted",
+     prices.cost({"input_tokens": 1000, "cache_read_input_tokens": 100_000}, "claude-haiku-5-5"), 0.0055, 1e-9)
 check("junk usage is free", prices.cost(None, "claude-opus-5"), 0.0)
 check("junk fields are free",
       prices.cost({"input_tokens": "lots", "output_tokens": None}, "claude-opus-5"), 0.0)

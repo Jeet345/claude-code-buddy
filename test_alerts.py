@@ -379,7 +379,7 @@ ok("nothing named mute survives in the module",
 a = store()
 a.update([Fake("s1", "permission_prompt", "older"),
           Fake("s2", "session_failed", "broken")], now=100)
-check("a failure outranks a wait", a.current().kind, "session_failed")
+check("a wait outranks a failure: only you can end it", a.current().kind, "permission_prompt")
 a = store()
 a.update([Fake("s1", "permission_prompt", "older")], now=100)
 a.update([Fake("s1", "permission_prompt", "older"),

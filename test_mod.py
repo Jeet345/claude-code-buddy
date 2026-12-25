@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Tests for the mod era: the approval bridge, the avatar layout, mod sessions.
+"""Tests for the mod era: the socket, the avatar layout, mod sessions.
 
     python3 test_mod.py
 
 No display. The bridge is exercised over a real Unix socket with the same HTTP
-shapes the deck-buddy mod sends, because "fail open" is a claim about the wire,
-not about a class: every path that is not a click on Allow or Deny has to come
-back as `ask`, which is Claude Code's own terminal dialog.
+shapes the deck-buddy mod sends. Nothing on it may answer a permission prompt:
+that is Claude Code's own dialog, in the terminal.
 """
 
 import http.client
@@ -17,8 +16,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import threading
-import time
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -27,7 +24,7 @@ os.environ["DECK_GUY_HOME"] = TMP
 
 sys.path.insert(0, str(HERE))
 import layout  # noqa: E402
-from bridge import Approvals, Bridge  # noqa: E402
+from bridge import Bridge  # noqa: E402
 from sessions import Session  # noqa: E402
 
 FAILED = []
@@ -69,125 +66,39 @@ def post(path, route, body, timeout=5):
 ASK = {"session_id": "s1", "id": "toolu_1", "tool": "Bash",
        "input": {"command": "pytest -q"}, "reason": "", "rule": "", "agent": ""}
 
-# ---------------------------------------------------------------- Approvals
-print("approvals: the state machine")
-
-a = Approvals(enabled=False)
-check("off -> ask", a.ask(ASK)["decision"], "ask")
-check("off holds nothing", a.held(), [])
-
-a = Approvals(enabled=True, focused=lambda sid: True)
-check("terminal focused -> ask", a.ask(ASK)["decision"], "ask")
-
-a = Approvals(enabled=True, focused=lambda sid: None)
-check("cannot tell -> hold", a.ask(ASK)["decision"], "hold")
-check("held once", [r.id for r in a.held()], ["toolu_1"])
-
-a = Approvals(enabled=True, focused=lambda sid: (_ for _ in ()).throw(RuntimeError("x")))
-check("focus probe raising -> hold, not crash", a.ask(ASK)["decision"], "hold")
-
-a = Approvals(enabled=True, focused=lambda sid: False)
-check("no id -> ask", a.ask({**ASK, "id": ""})["decision"], "ask")
-check("garbage -> ask", a.ask("nope")["decision"], "ask")
-check("unknown id waits for nothing", a.wait("toolu_nope", timeout=0.1)["decision"], "ask")
-
-a = Approvals(enabled=True, focused=lambda sid: False)
-a.ask(ASK)
-check("bad decision refused", a.answer("toolu_1", "yes please"), False)
-check("wrong id refused", a.answer("toolu_2", "allow"), False)
-check("allow accepted", a.answer("toolu_1", "allow", remember=True), True)
-check("second answer refused", a.answer("toolu_1", "deny"), False)
-r = a.wait("toolu_1", timeout=1)
-check("allow comes back", (r["decision"], r["remember"]), ("allow", True))
-check("settled prompt is gone", a.held(), [])
-
-a = Approvals(enabled=True, focused=lambda sid: False)
-a.ask(ASK)
-a.answer("toolu_1", "deny", remember=True)
-check("remember only rides on allow", a.wait("toolu_1", timeout=1)["remember"], False)
-
-a = Approvals(enabled=True, focused=lambda sid: False)
-a.ask(ASK)
-check("timeout -> ask", a.wait("toolu_1", timeout=0.1)["decision"], "ask")
-
-# release and sync - the paths that hand a prompt back to the terminal
-t = [100.0]
-a = Approvals(enabled=True, focused=lambda sid: False, clock=lambda: t[0])
-a.ask(ASK)
-a.ask({**ASK, "id": "toolu_9", "session_id": "s2"})
-check("release one session", a.release("s1"), 1)
-check("release leaves the other", [r.id for r in a.held()], ["toolu_9"])
-check("released answers ask", a.wait("toolu_1", timeout=1)["decision"], "ask")
-
-a = Approvals(enabled=True, focused=lambda sid: False, clock=lambda: t[0])
-a.ask(ASK)
-a.sync("s1", None)
-check("sync spares a prompt younger than the mod's first write", len(a.held()), 1)
-t[0] += 5
-a.sync("s1", "toolu_1")
-check("sync keeps the prompt the file names", len(a.held()), 1)
-a.sync("s1", None)
-check("sync drops one the file no longer names", a.held(), [])
-
-changes = []
-a = Approvals(enabled=True, focused=lambda sid: False, on_change=lambda: changes.append(1))
-a.ask(ASK)
-a.answer("toolu_1", "allow")
-ok("on_change fires on hold and on answer", len(changes) >= 2, str(changes))
-
 # -------------------------------------------------------------- over the wire
 print("bridge: over a real socket")
 
 sock = os.path.join(TMP, "run", "buddy.sock")
-prefs_seen = []
-appr = Approvals(enabled=True, focused=lambda sid: False)
-br = Bridge(sock, appr,
-            prefs=lambda d: (prefs_seen.append(d), {"approve": appr.enabled})[1]).start()
+cues = []
+br = Bridge(sock, cue=lambda d: (cues.append(d), {"ok": True})[1]).start()
 ok("bridge started", br is not None)
 mode = stat.S_IMODE(os.stat(sock).st_mode)
 check("socket is 0600", oct(mode), oct(0o600))
 check("socket dir is 0700", oct(stat.S_IMODE(os.stat(os.path.dirname(sock)).st_mode)), oct(0o700))
 
-status, first = post(sock, "/ask", ASK)
-check("/ask holds", (status, first["decision"], first["id"]), (200, "hold", "toolu_1"))
-
-result = {}
-waiter = threading.Thread(target=lambda: result.update(post(sock, "/wait", {"id": "toolu_1"}, 10)[1]))
-waiter.start()
-time.sleep(0.2)
-ok("/wait blocks until answered", waiter.is_alive())
-status, out = post(sock, "/answer", {"id": "toolu_1", "decision": "allow"})
-check("/answer accepted", out, {"ok": True})
-waiter.join(5)
-check("/wait gets the answer for exactly that id",
-      (result.get("id"), result.get("decision")), ("toolu_1", "allow"))
+check("/ping says he is running", post(sock, "/ping", {}), (200, {"ok": True}))
+check("/cue reaches the daemon", (post(sock, "/cue", {"cue": "wave"})[0], cues), (200, [{"cue": "wave"}]))
+# A session opened before the feature went still asks. 404 sends it to its dialog.
+for gone in ("/ask", "/wait", "/answer", "/prefs"):
+    status, out = post(sock, gone, ASK)
+    check(f"{gone} is gone, and answers nothing", (status, "decision" in out), (404, False))
 
 status, out = post(sock, "/nope", {})
 check("unknown route is 404", status, 404)
 c = UnixHTTP(sock)
-c.request("POST", "/ask", "{not json", {"content-type": "application/json"})
+c.request("POST", "/cue", "{not json", {"content-type": "application/json"})
 check("bad json is 400", c.getresponse().status, 400)
 c.close()
-status, out = post(sock, "/prefs", {"approve": False})
-check("/prefs reaches the daemon", prefs_seen[-1], {"approve": False})
-
-second = Bridge(sock, Approvals()).start()
+second = Bridge(sock).start()
 check("a second daemon does not steal a live socket", second, None)
 
-# Fail open, proven by injury: a prompt held when the daemon stops comes back ask.
-appr.ask({**ASK, "id": "toolu_2"})
-result.clear()
-waiter = threading.Thread(target=lambda: result.update(post(sock, "/wait", {"id": "toolu_2"}, 10)[1]))
-waiter.start()
-time.sleep(0.2)
 br.stop()
-waiter.join(5)
-check("daemon stopping releases held prompts", result.get("decision"), "ask")
 ok("socket removed on stop", not os.path.exists(sock))
 
 # A stale socket file left by a crash is replaced, not refused.
 open(sock, "w").close()
-br2 = Bridge(sock, Approvals()).start()
+br2 = Bridge(sock).start()
 ok("stale socket file replaced", br2 is not None)
 if br2:
     br2.stop()
@@ -230,7 +141,7 @@ print("sessions: what the mod writes")
 MOD = {"source": "mod", "session_id": "abc", "state": "working", "event": "PreToolUse",
        "tool": "Bash", "cwd": "/home/x/api", "ts": 100, "prompt_ts": 90,
        "session_started": 50, "heartbeat": 100, "alert": "", "alert_msg": "",
-       "pids": "10,9,8", "input": {"command": "pytest -q"}, "phase": "tool",
+       "input": {"command": "pytest -q"}, "phase": "tool",
        "metrics": {"model": "claude-opus-5-5", "effort": "high", "context": 42000,
                    "window": 200000, "cost": 1.25, "turns": 3},
        "pending": None, "agents": [{"id": "a1", "type": "Explore", "description": "scan"}]}
@@ -249,6 +160,8 @@ check("metric values", (m.context, m.window, m.cost, m.model, m.window_approx),
 check("fill", round(m.fill, 2), 0.21)
 check("subagents", [a["id"] for a in s.agents], ["a1"])
 check("junk agents dropped", Session({**MOD, "agents": [1, "x", {"id": "ok"}]}).agents, [{"id": "ok"}])
+check("one that has handed back is done", Session({**MOD, "agents": [
+    {"id": "a", "tool": "SubagentHandback"}, {"id": "b", "tool": "Read x"}]}).agents, [{"id": "b", "tool": "Read x"}])
 check("agents not a list", Session({**MOD, "agents": "nope"}).agents, [])
 check("metrics junk", Session({**MOD, "metrics": "nope"}).metrics, None)
 
@@ -257,7 +170,6 @@ new = Session({**MOD, "metrics": {**MOD["metrics"], "cost": 2.0}})
 new.inherit(old)
 check("mod metrics are not overwritten by the old reading", new.metrics.cost, 2.0)
 
-check("priority: held prompt", Session({**MOD, "pending": {"id": "t"}}).priority, 4)
 check("priority: permission alert", Session({**MOD, "alert": "permission_prompt"}).priority, 4)
 check("priority: failed", Session({**MOD, "state": "error"}).priority, 3)
 check("priority: running", s.priority, 2)

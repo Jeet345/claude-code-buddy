@@ -119,8 +119,8 @@ class Breath:
 
     __slots__ = ("phase", "rate")
 
-    def __init__(self, rate=0.25):
-        self.phase = random.random()
+    def __init__(self, rate=0.25, seed=None):
+        self.phase = random.Random(seed).random()
         self.rate = rate
 
     def step(self, dt):

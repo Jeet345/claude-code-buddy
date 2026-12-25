@@ -94,6 +94,11 @@ class Alert:
         return self.kind in FAILURES
 
     @property
+    def rank(self):
+        """0 waiting on you, 1 stopped, 2 a step that failed or plain news."""
+        return 2 if not self.loud else 1 if self.failed else 0
+
+    @property
     def loud(self):
         """Whether this kind is allowed to reach the desktop at all."""
         return self.kind not in QUIET
@@ -114,7 +119,7 @@ class Alerts:
     """The escalation state machine. Feed it sessions, ask it what to show."""
 
     def __init__(self, toast=True, sound=False, first=FIRST_TOAST,
-                 repeat=REPEAT_TOAST, notifier=None):
+                 repeat=REPEAT_TOAST, notifier=None, name=None):
         self.toast = bool(toast)
         self.sound = bool(sound)
         # These two come from a file people are told they can hand-edit, so a
@@ -124,6 +129,9 @@ class Alerts:
         # Injectable so the tests can watch what would have been sent without
         # putting a real toast on a real desktop.
         self.notifier = notifier or Notifier()
+        # name(session_id) -> what to call it, for a toast: with several sessions
+        # open, "needs your permission" alone sends you looking through all of them.
+        self.name = name or (lambda _sid: "")
         self.live = {}            # (session_id, kind) -> Alert
         self._local = None        # an alert the daemon raised about itself
 
@@ -197,6 +205,10 @@ class Alerts:
         if firing:
             self._speak(firing, now)
 
+    def _named(self, alert):
+        name = self.name(alert.session_id) if alert.session_id else ""
+        return f"{name}: {alert.message}" if name else alert.message
+
     def _speak(self, firing, now):
         """Say it out loud. Two independent channels, three levels of rudeness.
 
@@ -222,12 +234,12 @@ class Alerts:
             if len(firing) == 1:
                 alert, repeated = firing[0]
                 title = "Claude Code failed" if failed else "Claude Code needs you"
-                body = alert.message
+                body = self._named(alert)
                 if repeated:
                     body += f"  ({int(alert.waited(now) // 60)} min)"
             else:
                 title = f"{len(firing)} sessions need you"
-                body = " · ".join(a.message for a, _ in firing[:3])
+                body = " · ".join(self._named(a) for a, _ in firing[:3])
                 if len(firing) > 3:
                     body += f" · and {len(firing) - 3} more"
             said.append("toast " + ("sent" if self.notifier.toast(
@@ -249,28 +261,37 @@ class Alerts:
 
     # ----------------------------------------------------------------- output
     def current(self):
-        """The one alert worth drawing: unacked, failures first, then oldest.
+        """The one alert worth drawing: unacked, then what only you can end.
 
-        Phase 4 gives every session its own avatar and its own badge. Until
-        then he has one shoulder, so this picks.
+        He has one shoulder, so this picks, in the order `Session.priority`
+        uses: a prompt waiting on you, then a session that stopped, then a step
+        that merely failed. Failures used to come first, and one failed grep in
+        one session hid the permission prompt blocking another. Ties go to the
+        oldest.
         """
         pick = [a for a in self.live.values() if not a.acked]
         if not pick:
             return None
-        return sorted(pick, key=lambda a: (not a.failed, a.since))[0]
+        return sorted(pick, key=lambda a: (a.rank, a.since))[0]
+
+    def of(self, session_id):
+        """The one to draw on this session's own shoulder, or None."""
+        mine = [a for a in self.live.values() if not a.acked and a.session_id in ("", session_id)]
+        return min(mine, key=lambda a: (a.rank, a.since)) if mine else None
 
     def pending(self):
         return [a for a in self.live.values() if not a.acked]
 
     # ------------------------------------------------------------ user action
-    def ack(self, now=None):
-        """You clicked him. Everything currently showing goes quiet, and stays
-        quiet until it clears on its own - a second permission prompt is a new
-        alert and gets a new badge."""
+    def ack(self, now=None, session_id=None):
+        """You clicked him. What he was showing goes quiet, and stays quiet
+        until it clears on its own - a second permission prompt is a new alert
+        and gets a new badge. With a `session_id`, only that session's (and his
+        own): seeing one prompt says nothing about the other session's."""
         now = time.time() if now is None else now
         hit = False
         for a in self.live.values():
-            if not a.acked:
+            if not a.acked and (session_id is None or a.session_id in ("", session_id)):
                 a.acked = hit = True
         return hit
 

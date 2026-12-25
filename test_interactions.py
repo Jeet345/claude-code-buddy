@@ -80,7 +80,7 @@ class Ev:
         self.button = button
         self.x_root = x_root
         # Window coordinates. Off the strip by default: on him is what the
-        # input shape guarantees, and these tests are not about the card or
+        # input shape guarantees, and these tests are not about
         # the avatars, which hit-test on x/y.
         self.x = x
         self.y = y
@@ -325,7 +325,7 @@ d.alerts.local(*ALERT, now)
 now = tick(d, now, 2)
 right_click(d)
 ok("right-click does not acknowledge", d.alerts.current() is not None)
-ok("...and the menu still builds", "Speech bubble" in MENU_LABELS, MENU_LABELS)
+ok("...and the menu still builds", "Speech bubble for every step" in MENU_LABELS, MENU_LABELS)
 ok("...with no mute item", not any("ute" in x for x in MENU_LABELS), MENU_LABELS)
 now = settles(d, now, "right-click while blocked")
 
@@ -427,7 +427,7 @@ try:
     ok("toggling both flags mid-alert keeps the badge", d.alerts.current() is not None)
     d.on_toggle_bubble(Item(False))
     now = tick(d, now, 3)
-    check("bubble off means no bubble even during an alert", d.bubble.text, "")
+    check("bubble off still says who is waiting, in two words", d.bubble.text, "needs permission")
     ok("...but the badge is untouched", d.alerts.current() is not None)
     d.on_toggle_bubble(Item(True))
     now = tick(d, now, 3)
@@ -522,7 +522,10 @@ subprocess.run([HOOK, "--ensure", "prompt"], text=True, env=ENV, check=False,
                input=json.dumps(dict(BASE, hook_event_name="UserPromptSubmit")))
 ok("a hook respects the quit marker", (OFFROOT / "off").exists())
 subprocess.run([HOOK, "--ensure", "idle"], text=True, env=ENV, check=False, input="")
-ok("running it by hand clears the marker", not (OFFROOT / "off").exists())
+if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+    ok("running it by hand clears the marker", not (OFFROOT / "off").exists())
+else:
+    (OFFROOT / "off").unlink()             # with no display the hook starts nobody
 
 # A session that ends while blocked.
 fire(**WORK)
@@ -581,9 +584,13 @@ now = tick(d, now, 3)
 check("two blocked sessions, two alerts", len(d.alerts.live), 2)
 ok("...but only one badge", d.alerts.current() is not None)
 click(d)
-ok("one click clears both", d.alerts.current() is None)
+first = d.store.featured().id
+ok("a click clears the one you clicked, not the other", d.alerts.of(first) is None
+   and d.alerts.current() is not None and d.alerts.current().session_id != first)
+d.look_at(d.alerts.current().session_id)
+ok("and clicking the other clears that", d.alerts.current() is None)
 
-# A failure outranks a wait for the one badge he has.
+# A wait outranks a failure for the one badge he has: only you can end it.
 for f in S.SESSIONS_DIR.glob("*.json"):
     f.unlink()
 d.store.reload(True)
@@ -593,8 +600,8 @@ write("b", state="alert", alert="session_failed", alert_msg="broken")
 d.store.reload(True)
 now = tick(d, now, 3)
 cur = d.alerts.current()
-check("the failure gets the badge", cur.kind if cur else None, "session_failed")
-check("...and it is the red frame", cur.frame if cur else None, 1)
+check("the wait gets the badge", cur.kind if cur else None, "permission_prompt")
+check("...and it is the amber frame", cur.frame if cur else None, 0)
 
 # Half-written and hostile files must not stop him.
 (S.SESSIONS_DIR / "torn.json").write_text('{"session_id": "torn", "alert": "per')
@@ -674,49 +681,17 @@ ok("and they stay off until he has been left alone again", d.rig.listening is Fa
 d.hide()
 
 
-# ------------------------------------------- the last terminal, after it ended
+# -------------------------------------------------------------- the Quit item
+d = deck()
+from unittest.mock import patch as _p  # noqa: E402
+with _p.object(guy.Gtk, "main_quit") as quit_:
+    d.on_quit(None)
+ok("Quit quits, and leaves the marker that keeps him gone",
+   quit_.called and (guy.SESSIONS_ROOT / "off").exists())
+(guy.SESSIONS_ROOT / "off").unlink(missing_ok=True)
+
+
 from types import SimpleNamespace as _NS  # noqa: E402
-from unittest.mock import patch as _patch  # noqa: E402
-
-guy.LAST_TERMINAL.unlink(missing_ok=True)
-d = deck(demo=True)
-gone = _NS(id="sess-1234", pids=[os.getpid()], project="buddy", cwd="/tmp/buddy")
-d._remember_terminal(gone)
-ok("the featured session's terminal is written down", guy.LAST_TERMINAL.exists())
-stamp = guy.LAST_TERMINAL.stat().st_mtime_ns
-d._remember_terminal(gone)
-check("a heartbeat with nothing new does not rewrite it",
-      guy.LAST_TERMINAL.stat().st_mtime_ns, stamp)
-calls = []
-
-
-def remembered(xid, stamped, project=""):
-    calls.append((xid, stamped, project))
-    return guy.windows.Result(True, "focused", "term", 77)
-
-
-with _patch.object(guy.windows, "focus_remembered", side_effect=remembered):
-    r = d.focus_terminal()
-ok("with no live session a click goes back to the last terminal", r.ok, r.reason)
-check("using the pids and start times it saved",
-      calls[-1][1], [(os.getpid(), guy.windows.started(os.getpid()))])
-ok("and says nothing about it: a click does not open the bubble", not d._say[0], d._say[0])
-d.hide()
-
-d = deck(demo=True)
-ok("a restarted daemon still remembers it",
-   d._last_terminal and d._last_terminal["id"] == "sess-1234")
-with _patch.object(guy.windows, "focus_remembered",
-                   return_value=guy.windows.Result(False, "that terminal has closed")):
-    r = d.focus_terminal()
-ok("a closed terminal is a clean failure", not r.ok)
-ok("that still copies the cwd and says why", "closed" in d._say[0], d._say[0])
-guy.LAST_TERMINAL.unlink()
-d.hide()
-d = deck(demo=True)
-r = d.focus_terminal()
-ok("with nothing remembered he says there is no session", not r.ok and "no session" in d._say[0])
-d.hide()
 
 
 # ------------------------------------------- the hover panel, not on press or drag
@@ -746,7 +721,19 @@ d.on_press(None, at)
 d.on_release(None, at)
 d.on_motion(None, at)
 now = tick(d, now, 2, hover=True)
-ok("a plain click closes it too", not d.panel.visible)
+ok("a plain click keeps his details up", d.panel.visible)
+d.on_leave(None, None)
+now = tick(d, now, 2)
+ok("even with the pointer gone", d.panel.visible)
+now = tick(d, now + guy.PIN_SECS, 2)
+ok("for a few seconds", not d.panel.visible)
+d.on_press(None, at)
+d.on_release(None, at)
+d.on_press(None, at)
+d.on_release(None, at)
+now = tick(d, time.time(), 2)
+ok("and a second click puts them away", not d.panel.visible)
+ok("nothing in the menu goes to a terminal", not any("terminal" in x.lower() for x in MENU_LABELS), MENU_LABELS)
 d.hide()
 
 

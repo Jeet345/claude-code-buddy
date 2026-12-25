@@ -15,6 +15,8 @@ sprites.json
 
 # Runtime state - per-machine, recreated by notify.sh / guy.py
 daemon.pid
+daemon.lock
+*.json.tmp
 state.json
 prompt_ts
 pos.json

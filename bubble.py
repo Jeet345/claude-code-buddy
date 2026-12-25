@@ -229,6 +229,91 @@ class _Readout:
         return (x, y, w, h)
 
 
+DOT = 5                # px radius of a session's colour in the bubble
+TAG_SIZE = 10          # px: a tag is read up close or not at all
+TAG_H = 15             # px tall
+MARKS = {"wait": ("!", BAR_WARN), "fail": ("×", BAR_HIGH), "done": ("✓", None)}
+
+
+def _dot(cr, x, y, r, rgb):
+    cr.new_sub_path()
+    cr.arc(x, y, r, 0, math.tau)
+    cr.set_source_rgb(*rgb)
+    cr.fill_preserve()
+    cr.set_source_rgb(*(c * 0.6 for c in rgb))
+    cr.set_line_width(1.0)
+    cr.stroke()
+
+
+class Tag(_Readout):
+    """The name under his feet, in his session's colour.
+
+    Plain paper with a dot while there is nothing to say. Filled with the colour
+    and ticked once the session has finished and you have not looked yet: that
+    is the one state worth seeing from the other side of the desk.
+    """
+
+    def __init__(self):
+        super().__init__(1)
+        self.set("")
+
+    def set(self, name, rgb=(0.5, 0.5, 0.5), mark=""):
+        self.name, self.rgb, self.mark = name or "", rgb, mark
+
+    @property
+    def visible(self):
+        return bool(self.name)
+
+    def key(self):
+        return (self.name, self.rgb, self.mark)
+
+    def _build(self):
+        return self._cached(self.key(), self._render)
+
+    def _render(self):
+        def font(cr):
+            _font(cr)
+            cr.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            cr.set_font_size(TAG_SIZE)
+
+        probe = cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1))
+        font(probe)
+        tw = probe.text_extents(self.name).x_advance
+        up, down = probe.font_extents()[:2]
+        full = self.mark == "done"
+        sign, sign_rgb = MARKS.get(self.mark, ("", None))
+        lead = 0 if full else 10
+        w = int(tw + 12 + lead + (13 if sign else 0))
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, TAG_H)
+        cr = cairo.Context(surf)
+        _rounded(cr, 0.5, 0.5, w - 1, TAG_H - 1, (TAG_H - 1) / 2)
+        cr.set_source_rgba(*(self.rgb if full else PAPER), 0.96)
+        cr.fill_preserve()
+        cr.set_source_rgb(*(c * 0.6 for c in self.rgb))
+        cr.set_line_width(1.0)
+        cr.stroke()
+        # dark lettering on the pale colours, light on the rest
+        pale = 0.30 * self.rgb[0] + 0.59 * self.rgb[1] + 0.11 * self.rgb[2] > 0.60
+        ink = INK if pale or not full else (1.0, 1.0, 1.0)
+        base = (TAG_H + up - down) / 2
+        if not full:
+            _dot(cr, 9, TAG_H / 2, 3.2, self.rgb)
+        font(cr)
+        cr.set_source_rgb(*ink)
+        cr.move_to(6 + lead, base)
+        cr.show_text(self.name)
+        if sign:
+            at = 6 + lead + tw + 4
+            if sign_rgb:                           # a solid chip: amber text on paper is faint
+                _rounded(cr, at - 1, 2.5, 9, TAG_H - 5, 3)
+                cr.set_source_rgb(*sign_rgb)
+                cr.fill()
+            cr.set_source_rgb(*((1.0, 1.0, 1.0) if sign_rgb else ink))
+            cr.move_to(at + 0.5, base)
+            cr.show_text(sign)
+        return surf
+
+
 class Bubble(_Readout):
     """One upright line with a tail toward him, whichever edge he occupies."""
 
@@ -238,21 +323,24 @@ class Bubble(_Readout):
         self.timer = ""
         self.tail = "bottom"
         self.tail_at = None
+        self.dot = None                # (r, g, b) of the session it is about
 
-    def set(self, text, timer=""):
-        self.text, self.timer = text or "", timer or ""
+    def set(self, text, timer="", dot=None):
+        self.text, self.timer, self.dot = text or "", timer or "", dot
 
     @property
     def visible(self):
         return bool(self.text)
 
     def _build(self):
-        return self._cached((self.text, self.timer, self.scale, self.tail, self.tail_at), self._render)
+        return self._cached((self.text, self.timer, self.dot, self.scale, self.tail, self.tail_at),
+                            self._render)
 
     def _render(self):
         px = self.scale
         tw, sw = _width(self.text), _width(self.timer)
-        w = _round_up(PAD * 2 + INSET * 2 + tw + (GAP + sw if self.timer else 0), px)
+        lead = DOT * 2 + GAP if self.dot else 0
+        w = _round_up(PAD * 2 + INSET * 2 + lead + tw + (GAP + sw if self.timer else 0), px)
         h = _round_up(PAD * 2 + TEXT_H + SHADOW, px)
         tail = px * TAIL_ROWS
         side = self.tail
@@ -290,6 +378,9 @@ class Bubble(_Readout):
         cr.translate(INSET, 0)
         _font(cr)
         base = (h - SHADOW + ASCENT - DESCENT) / 2
+        if self.dot:
+            _dot(cr, PAD + DOT, (h - SHADOW) / 2, DOT, self.dot)
+            cr.translate(lead, 0)
         cr.set_source_rgb(*INK)
         cr.move_to(PAD, base)
         cr.show_text(self.text)
@@ -363,130 +454,3 @@ class Panel(_Readout):
             cr.move_to(PAD + label_w + GAP * 2, base)
             cr.show_text(str(value))
         return surf
-
-
-BTN_PAD = 10           # px of text inset inside a button
-BTN_GAP = 6            # px between buttons
-BTN_FILL = {"allow": BAR_OK, "deny": BAR_HIGH}
-
-
-class Card(_Readout):
-    """A held permission prompt: a title, a few lines, a row of buttons.
-
-    The buttons are the only clickable thing the buddy has ever drawn, so the
-    card answers where they are: `buttons_at(origin)` gives screen rects keyed
-    by the button's id, from the same layout the drawing used.
-
-        card.set("Bash  pytest -q", ["api · needs your permission"],
-                 [("allow", "Allow"), ("deny", "Deny")], timer="0:12")
-    """
-
-    def __init__(self, scale):
-        super().__init__(scale)
-        self.title = ""
-        self.lines = []
-        self.buttons = []
-        self.timer = ""
-        self.hot = ""                  # the button under the pointer
-        self.danger = False            # the command matched a guard pattern
-        self._rects = []
-
-    def set(self, title, lines=(), buttons=(), timer="", hot="", danger=False):
-        self.danger = bool(danger)
-        self.title = title or ""
-        self.lines = [str(x) for x in lines if x]
-        self.buttons = [(str(k), str(v)) for k, v in buttons]
-        self.timer = timer or ""
-        self.hot = hot or ""
-
-    @property
-    def visible(self):
-        return bool(self.title)
-
-    def key(self):
-        return (self.title, tuple(self.lines), tuple(self.buttons), self.timer, self.hot,
-                self.danger)
-
-    def _build(self):
-        return self._cached((self.key(), self.scale), self._render)
-
-    def _layout(self):
-        """(w, h, [(id, label, x, y, bw, bh)]) - shared by draw and hit test."""
-        px = self.scale
-        row_h = TEXT_H + LEAD
-        bh = _round_up(TEXT_H + BTN_PAD * 2, px)
-        widths = [_round_up(_width(label) + BTN_PAD * 2, px) for _, label in self.buttons]
-        row_w = sum(widths) + BTN_GAP * max(0, len(widths) - 1)
-        title_w = _width(self.title) + (GAP + _width(self.timer) if self.timer else 0)
-        text_w = max([title_w] + [_width(x) for x in self.lines])
-        w = _round_up(PAD * 2 + INSET * 2 + max(text_w, row_w), px)
-        top = PAD + row_h * (1 + len(self.lines)) + LEAD
-        h = _round_up(top + bh + PAD + SHADOW, px)
-        rects, x = [], PAD
-        for (bid, label), bw in zip(self.buttons, widths):
-            rects.append((bid, label, x, top, bw, bh))
-            x += bw + BTN_GAP
-        return w, h, rects
-
-    def _render(self):
-        px = self.scale
-        w, h, rects = self._layout()
-        self._rects = rects
-        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
-        cr = cairo.Context(surf)
-        _frame(cr, w, h, px, tail=False)
-        if self.danger:
-            # a red edge and a red band behind the title: read before clicking
-            _rounded(cr, INSET + 0.5, 1.5, w - INSET * 2 - 1, h - SHADOW - 2, RADIUS)
-            cr.set_source_rgb(*BAR_HIGH)
-            cr.set_line_width(2.0)
-            cr.stroke()
-            cr.rectangle(INSET + 2, PAD - 4, w - INSET * 2 - 4, TEXT_H + 8)
-            cr.set_source_rgba(*BAR_HIGH, 0.14)
-            cr.fill()
-        cr.translate(INSET, 0)
-        _font(cr)
-        row_h = TEXT_H + LEAD
-        cr.set_source_rgb(*(BAR_HIGH if self.danger else INK))
-        cr.move_to(PAD, PAD + ASCENT)
-        cr.show_text(self.title)
-        if self.timer:
-            cr.set_source_rgb(*DIM)
-            cr.move_to(PAD + _width(self.title) + GAP, PAD + ASCENT)
-            cr.show_text(self.timer)
-        cr.set_source_rgb(*DIM)
-        for i, line in enumerate(self.lines):
-            cr.move_to(PAD, PAD + row_h * (i + 1) + ASCENT)
-            cr.show_text(line)
-        for bid, label, x, y, bw, bh in rects:
-            fill = BTN_FILL.get(bid)
-            hot = bid == self.hot
-            lift = -1 if hot else 0                  # hovered buttons rise a pixel
-            # drop shadow, then the pill
-            _rounded(cr, x, y + 1.5, bw, bh, bh / 2)
-            cr.set_source_rgba(0.12, 0.06, 0.04, 0.16)
-            cr.fill()
-            _rounded(cr, x, y + lift, bw, bh, bh / 2)
-            if fill:
-                top = [min(1.0, c * (1.18 if hot else 1.08)) for c in fill]
-                g = cairo.LinearGradient(0, y + lift, 0, y + lift + bh)
-                g.add_color_stop_rgb(0, *top)
-                g.add_color_stop_rgb(1, *fill)
-                cr.set_source(g)
-                cr.fill()
-            else:
-                cr.set_source_rgb(*((0.93, 0.90, 0.85) if hot else (1.0, 0.99, 0.97)))
-                cr.fill_preserve()
-                cr.set_source_rgba(*EDGE, 0.45)
-                cr.set_line_width(1.0)
-                cr.stroke()
-            cr.set_source_rgb(*((1, 1, 1) if fill else INK))
-            cr.move_to(x + BTN_PAD, y + lift + (bh + ASCENT - DESCENT) / 2)
-            cr.show_text(label)
-        return surf
-
-    def buttons_at(self, origin):
-        """{id: (x, y, w, h)} in the coordinates `origin` (the card's x, y) is in."""
-        ox, oy = origin
-        _, _, rects = self._layout()
-        return {bid: (ox + INSET + x, oy + y, bw, bh) for bid, _l, x, y, bw, bh in rects}

@@ -31,6 +31,17 @@ SESS="$ROOT/sessions"
 STEPS="$ROOT/steps"
 PIDFILE="$D/daemon.pid"
 
+# Is this pid him? After a crash or a reboot the number left in daemon.pid can be
+# anybody's. All builtins, no forks.
+is_buddy() {
+    local arg
+    [ -n "$1" ] && [ -r "/proc/$1/cmdline" ] || return 1
+    while IFS= read -r -d '' arg; do
+        case "$arg" in guy.py|*/guy.py) return 0 ;; esac
+    done < "/proc/$1/cmdline" 2>/dev/null
+    return 1
+}
+
 ensure=0
 [ "$1" = "--ensure" ] && { ensure=1; shift; }
 mode="${1:-idle}"
@@ -106,34 +117,6 @@ fi
 # Anything that is not filename-safe goes, so a hostile id cannot escape the dir.
 sid="${g_session_id//[^A-Za-z0-9._-]/}"
 [ -z "$sid" ] && sid="default"
-
-# ------------------------------------------------------------------ pid chain
-# Which window is this session's terminal? Nothing in the payload says, and the
-# only process that knows is this one: we are a child of the shell that Claude
-# Code spawned, so walking up lands on `claude`, then its shell, then whatever
-# owns a window. The daemon matches these against `_NET_WM_PID`, nearest first.
-#
-# Nearest first is the whole point of recording the chain rather than one pid.
-# `claude`'s parent shell owns no window and its grandparent might; the last
-# entry is always something like systemd, which owns everything and would
-# "focus your terminal" by raising a stranger.
-#
-# Zero forks: `read < /proc/N/stat` is a builtin redirect and the parsing is all
-# parameter expansion. Recomputed every event rather than cached because a
-# resumed session can come back in a different terminal, and ten opens is
-# cheaper than being wrong about where you are looking.
-pids=""
-p=$PPID
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-    [ "${p:-0}" -gt 1 ] 2>/dev/null || break
-    pids="$pids${pids:+,}$p"
-    read -r st < "/proc/$p/stat" 2>/dev/null || break
-    # comm is parenthesised and can contain spaces and brackets of its own, so
-    # cut after the *last* ')' - never split the line on whitespace from the left.
-    st="${st##*\) }"          # "S 36079 36079 ..."
-    st="${st#* }"             # "36079 36079 ..."
-    p="${st%% *}"             # "36079"
-done
 
 # ------------------------------------------------------------------- the event
 # hook_event_name is authoritative when present; MODE is the fallback for a CLI
@@ -229,11 +212,11 @@ tmp="$SESS/$sid.json.$$"
 [ "$write_session" = 1 ] &&
 printf '{"session_id":"%s","state":"%s","event":"%s","tool":"%s","cwd":"%s",
 "transcript_path":"%s","permission_mode":"%s","ts":%s,"prompt_ts":%s,
-"session_started":%s,"heartbeat":%s,"alert":"%s","alert_msg":"%s","pids":"%s",
+"session_started":%s,"heartbeat":%s,"alert":"%s","alert_msg":"%s",
 "input":{"file_path":"%s","command":"%s","pattern":"%s","url":"%s","description":"%s"}}\n' \
     "$sid" "$mode" "$g_hook_event_name" "$g_tool_name" "$g_cwd" \
     "$g_transcript_path" "$g_permission_mode" "$now" "$prompt_ts" \
-    "$started" "$now" "$g_notification_type" "$g_message" "$pids" \
+    "$started" "$now" "$g_notification_type" "$g_message" \
     "$g_file_path" "$g_command" "$g_pattern" "$g_url" "$g_description" \
     > "$tmp" 2>/dev/null && mv -f "$tmp" "$SESS/$sid.json" 2>/dev/null
 
@@ -252,7 +235,7 @@ fi
 #
 # This is on every prompt, not only on SessionStart, so a daemon that died at
 # 11am is back by your next prompt instead of staying gone until you open a new
-# session tomorrow. It costs nothing to ask: `[ -r ]`, `read` and `kill -0` are
+# session tomorrow. It costs nothing to ask: `[ -r ]` and `read` are
 # all bash builtins, so the whole check is zero forks.
 #
 # Which makes "Quit" from his menu a problem - it would undo itself. So Quit
@@ -276,7 +259,7 @@ if [ "$ensure" = 1 ] && { [ -n "$DISPLAY" ] || [ -n "$WAYLAND_DISPLAY" ]; }; the
     [ -e "$ROOT/off" ] && alive=1          # quit on purpose; leave him quit
     if [ "$alive" = 0 ] && [ -r "$PIDFILE" ]; then
         read -r pid < "$PIDFILE"
-        [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && alive=1
+        is_buddy "$pid" && alive=1
     fi
     if [ "$alive" = 0 ]; then
         # --fork is required: plain setsid is a no-op when the caller is already a

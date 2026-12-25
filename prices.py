@@ -20,7 +20,7 @@ reads 190% full and looks like a bug in the bar; this at least degrades to
 
 import time
 
-CHECKED = "2026-08-01"       # when a human last compared this to the pricing page
+CHECKED = "2026-12-25"       # when a human last compared this to the pricing page
 STALE_DAYS = 90              # after this the panel greys the cost out
 
 # Dollars per million tokens. `write_1h` is the 1-hour cache TTL, which costs
@@ -28,21 +28,35 @@ STALE_DAYS = 90              # after this the panel greys the cost out
 #
 #   read  = 0.1x input     write_5m = 1.25x input     write_1h = 2x input
 #
+# (reads are 0.05x on Opus and Sonnet 5.6, 0.025x on Fable 5.2)
+#
 # Kept as literals rather than multipliers so a future price change that breaks
 # those ratios does not need the shape of this file to change.
 PRICES = {
+    "claude-fable-5-2":  {"in": 8.00, "out": 40.00, "read": 0.20, "write_5m": 10.00, "write_1h": 16.00},
+    "claude-opus-5-6":   {"in": 4.00, "out": 20.00, "read": 0.20, "write_5m": 5.00, "write_1h": 8.00},
+    "claude-sonnet-5-6": {"in": 2.00, "out": 10.00, "read": 0.10, "write_5m": 2.50, "write_1h": 4.00},
+    "claude-haiku-5-5":  {"in": 0.10, "out": 0.50, "read": 0.01, "write_5m": 0.125, "write_1h": 0.20},
     "claude-opus-5":   {"in": 5.00,  "out": 25.00, "read": 0.50, "write_5m": 6.25,  "write_1h": 10.00},
     "claude-opus-4-8": {"in": 5.00,  "out": 25.00, "read": 0.50, "write_5m": 6.25,  "write_1h": 10.00},
     "claude-opus-4-7": {"in": 5.00,  "out": 25.00, "read": 0.50, "write_5m": 6.25,  "write_1h": 10.00},
     "claude-fable-5":  {"in": 10.00, "out": 50.00, "read": 1.00, "write_5m": 12.50, "write_1h": 20.00},
-    "claude-sonnet-5": {"in": 3.00,  "out": 15.00, "read": 0.30, "write_5m": 3.75,  "write_1h": 6.00},
+    "claude-sonnet-5": {"in": 2.00,  "out": 10.00, "read": 0.20, "write_5m": 2.50,  "write_1h": 4.00},
     "claude-sonnet-4-6": {"in": 3.00, "out": 15.00, "read": 0.30, "write_5m": 3.75, "write_1h": 6.00},
     "claude-haiku-4-5": {"in": 1.00, "out": 5.00,  "read": 0.10, "write_5m": 1.25,  "write_1h": 2.00},
+}
+
+# Priced by the length of the prompt, cache reads and writes included: past the
+# first number of tokens the whole request costs the second set.
+LONG = {
+    "claude-haiku-5-5": (100_000, {"in": 0.50, "out": 2.50, "read": 0.05, "write_5m": 0.625, "write_1h": 1.00}),
 }
 
 # Fast mode is the same model at a premium, and the transcript tells us which
 # was used: `message.usage.speed`.
 FAST = {
+    "claude-fable-5-2": {"in": 16.00, "out": 80.00, "read": 0.40, "write_5m": 20.00, "write_1h": 32.00},
+    "claude-opus-5-6": {"in": 8.00, "out": 40.00, "read": 0.40, "write_5m": 10.00, "write_1h": 16.00},
     "claude-opus-5":   {"in": 10.00, "out": 50.00, "read": 1.00, "write_5m": 12.50, "write_1h": 20.00},
     "claude-opus-4-8": {"in": 10.00, "out": 50.00, "read": 1.00, "write_5m": 12.50, "write_1h": 20.00},
 }
@@ -50,6 +64,10 @@ FAST = {
 DEFAULT = PRICES["claude-opus-5"]      # an unknown model prices as the common one
 
 WINDOWS = {
+    "claude-fable-5-2": 1_000_000,
+    "claude-opus-5-6": 1_000_000,
+    "claude-sonnet-5-6": 1_000_000,
+    "claude-haiku-5-5": 1_000_000,
     "claude-opus-5": 1_000_000,
     "claude-opus-4-8": 1_000_000,
     "claude-opus-4-7": 1_000_000,
@@ -115,6 +133,12 @@ def cost(usage, model="", speed=""):
     # it or double-counting.
     if w5 + w1 < total_write:
         w5 += total_write - (w5 + w1)
+
+    if model in LONG and speed != "fast":
+        prompt = (_num(usage.get("input_tokens")) + w5 + w1
+                  + _num(usage.get("cache_read_input_tokens")))
+        if prompt > LONG[model][0]:
+            p = LONG[model][1]
 
     dollars = (
         _num(usage.get("input_tokens")) * p["in"]

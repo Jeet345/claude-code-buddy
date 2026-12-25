@@ -144,10 +144,9 @@ alert being orthogonal to the state rather than being one.
 - Per-avatar badge: blocked on permission, finished, crashed, running.
 - Background task and subagent list with progress, from `Task` tool calls and
   `SubagentStop`.
-- ~~**Click a session to focus its terminal.**~~ **Built** (`windows.py`). X11/XWayland via
-  `_NET_WM_PID`, matched against the process chain `notify.sh` now records. No
-  `wmctrl`/`xdotool` after all — `Gdk.Window.focus(0)` raises a foreign window directly.
-  Native Wayland terminals degrade to copying the session's `cwd`, as planned.
+- ~~**Click a session to focus its terminal.**~~ Built, then **removed**: it could not work on
+  native Wayland, and could not pick a tab anywhere. What it was for, knowing which session
+  he means, is now a name and a colour on each (`roster.py`), in its status line too.
 
 ### Phase 5 — Control *(the first phase that can fail)*
 
@@ -156,7 +155,8 @@ alert being orthogonal to the state rather than being one.
 
 Ordered by descending confidence:
 
-1. **Approve/deny a permission prompt from the buddy.** Genuinely possible: a `PreToolUse`
+1. **Approve/deny a permission prompt from the buddy.** *Built, then removed: Claude Code
+   2.1.358 skips the hook it needs, so prompts are answered in the terminal.* The original case: a `PreToolUse`
    hook can return a permission decision, so the hook writes a request file, blocks on the
    daemon's answer, and returns allow or deny. Risks that must be tested before committing:
    the hook blocks the session while it waits, hook timeouts are finite, and a daemon that

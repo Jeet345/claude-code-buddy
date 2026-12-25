@@ -82,13 +82,7 @@ SHADE_RULES = {
 # the daemon and the preview sheet cannot drift apart - `build_sheet.py` prints this
 # table straight into preview.png. Unlisted tools fall back to the plain busy loop, so
 # a new Claude Code tool degrades quietly instead of crashing.
-TOOL_COSTUME = {
-    "Read": "read", "Grep": "read", "Glob": "read", "NotebookRead": "read",
-    "Edit": "write", "Write": "write", "MultiEdit": "write", "NotebookEdit": "write",
-    "Bash": "build", "BashOutput": "build", "KillShell": "build",
-    "WebFetch": "scan", "WebSearch": "scan",
-    "Task": "cook", "Agent": "cook",
-}
+from moods import TOOL_COSTUME  # noqa: E402,F401
 
 # One line per behaviour: what makes it happen. Rendered as the key in preview.png.
 # Order is the reading order on the sheet, not the order anything runs in.
@@ -98,7 +92,16 @@ MEANING = [
     ("working", "A tool is running that has no costume of its own."),
     ("read", "Reading or searching the codebase."),
     ("write", "Editing or creating files."),
-    ("build", "Running shell commands."),
+    ("shell", "Running a shell command that is none of the ones below."),
+    ("test", "Running tests, a linter or a type check."),
+    ("git", "git and gh."),
+    ("pack", "Installing or updating packages."),
+    ("build", "Building: make, cargo build, npm run build, docker build."),
+    ("magic", "Using a skill."),
+    ("plug", "Calling an MCP tool."),
+    ("plan", "Plan mode, or keeping the todo list."),
+    ("sweep", "Compacting the conversation."),
+    ("wait", "Done, but something still runs in the background."),
     ("scan", "Fetching or searching the web."),
     ("cook", "A subagent is running - or any one task has passed 30 seconds."),
     ("jump", "Task finished. 1 hop under 5s, 2 hops under 30s, 3 and sparkles over 30s."),
@@ -696,6 +699,15 @@ COSTUMES = {
     "build": {"base": "working", "length": 4, "fps": 8, "loop": True},  # Bash
     "scan":  {"base": "idle", "length": 4, "fps": 5, "loop": True},     # WebFetch / WebSearch
     "cook":  {"base": "idle", "length": 6, "fps": 8, "loop": True},     # Task / Agent
+    "shell": {"base": "working", "length": 4, "fps": 8, "loop": True},  # Bash, any other
+    "test":  {"base": "idle", "length": 4, "fps": 5, "loop": True},     # Bash: tests, linters
+    "git":   {"base": "idle", "length": 4, "fps": 5, "loop": True},     # Bash: git, gh
+    "pack":  {"base": "working", "length": 4, "fps": 8, "loop": True},  # Bash: installs
+    "magic": {"base": "idle", "length": 4, "fps": 5, "loop": True},     # Skill
+    "plug":  {"base": "idle", "length": 4, "fps": 5, "loop": True},     # MCP tools
+    "plan":  {"base": "idle", "length": 4, "fps": 4, "loop": True},     # plan mode, todo lists
+    "sweep": {"base": "working", "length": 4, "fps": 8, "loop": True},  # compaction
+    "wait":  {"base": "idle", "length": 4, "fps": 4, "loop": True},     # background work
 }
 
 # Small overlays. `z: back` draws behind the creature, `front` in front of him.

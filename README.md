@@ -2,7 +2,7 @@
 
 A little clay creature who lives at the bottom of your screen and tells you what Claude Code
 is doing. He dresses for the job — glasses and a book while Claude reads, a hard hat and a
-wrench for `Bash` — shows Claude's thinking spark over his head, jumps when a task
+wrench while it builds, lab goggles while it tests — shows Claude's thinking spark over his head, jumps when a task
 finishes, puts headphones on while he waits for you, and falls asleep if you leave him
 alone. A line above his head says which tool is running on what:
 
@@ -36,11 +36,24 @@ each one does something rather than just sitting there.
 |---|---|
 | reading (`Read`, `Grep`, `Glob`) | wears round glasses, reads an open book, eyes running along the lines; turns a page now and then |
 | editing (`Edit`, `Write`) | writes on a notepad, the handwriting appearing line by line |
-| running `Bash` | wears a hard hat and strikes with a wrench, throwing sparks |
+| running tests, a linter, a type check | pushes lab goggles up and swirls a fizzing flask; proud, with confetti, when they pass |
+| using `git` / `gh` | holds up a commit graph, a branch leaving and merging back |
+| installing packages | wears a courier's cap while parcels drop into a box |
+| building (`make`, `cargo build`, `npm run build`…) | wears a hard hat and strikes with a wrench, throwing sparks |
+| running any other `Bash` | types at a small terminal and reads what comes back (`cat`, `grep`, `ls` count as reading) |
+| using a skill | wears a wizard's hat and waves a wand |
+| calling an MCP tool | plugs a cable in |
+| in plan mode, or on its todo list | draws a blueprint |
+| compacting the conversation | sweeps up |
+| finished, with something still running in the background | has a hot drink and waits, for up to ten minutes |
 | on the web (`WebFetch`, `WebSearch`) | sweeps a magnifying glass across the view, eyes following it |
 | running subagents (`Task`, `Agent`) | wears a chef's hat and flips a pancake, watching it go up |
 | thinking | shows Claude Code's own spinning spark over his head, after 1.5s |
 | writing a reply | types on a laptop, its screen lighting his face |
+| asking you a question | raises a brow, with a blue `?` badge — a permission prompt is a worried face and an amber `!` |
+| tripped by a failed step | winces, and carries on |
+| interrupted by you | looks caught out |
+| stopped by a rate limit | is worn out rather than dizzy; tired eyes too when a limit is over 90% used |
 | waiting on you for 20s | puts headphones on and nods along, notes floating up — off again the moment work starts |
 
 ---
@@ -54,7 +67,7 @@ each one does something rather than just sitting there.
 | **`python3-gi-cairo`** | the GI↔cairo bridge | `python3-gi-cairo` |
 | *(optional)* Pillow | only for `build_sheet.py`, which bakes the retired pixel atlas | `python3-pil` |
 | X11, or Wayland with XWayland | positioning and click-through | `xwayland` |
-| *(optional)* libwnck **or** `xprop` | jumping to a session's terminal | `gir1.2-wnck-3.0`, or `x11-utils` |
+| *(optional)* libwnck | hiding for full-screen apps, but not for a full-screen terminal | `gir1.2-wnck-3.0` |
 
 Any GTK 3.x and any PyGObject: the four APIs that moved between versions (the unix signal
 handler, monitor geometry, monitor hotplug, and the context menu popup) are probed at
@@ -121,46 +134,48 @@ noticed the swap — but it writes more than a hook ever could:
 | tokens, context, cost | tailed from the transcript JSONL | `session.measure`, the engine's own figures |
 | subagents | not visible | `agent.spawn` / `SubagentStop` |
 | cost per tool call | a bash fork, ~4ms ×2 | none |
-| answering a prompt from the buddy | impossible | yes, see below |
 
 `/buddy` in Claude Code shows what the mod sees: whether the daemon is reachable, the
-approve and guard switches, and the session's phase.
+guard switch, and the session's phase.
 
 `./install.sh --hooks` wires the old hooks instead, for a Claude Code that cannot load
 mods. Both can coexist: `notify.sh` steps aside for any session the mod owns.
 
-### Answering prompts from the buddy
+### Permission prompts, and the guard
 
-**Off by default** — it is the one feature that acts. Turn it on with `/buddy approve on`
-or right-click → **Answer prompts from buddy**.
+He only watches. When a prompt is waiting he looks worried, waves and wears an amber `!`;
+you answer it in the terminal. There is no button for it on him.
 
-The buddy only steps in when Claude Code is actually about to stop and ask you - the
-moment its dialog would open (`PermissionRequest`), after your allow rules and after auto
-mode's classifier. A call auto mode approves by itself never reaches him.
-
-When that dialog is about to open and **your terminal is not the focused window**,
-the buddy shows the call — the whole command, never a shortened label — with
-**Allow**, **Allow 10 min** (that exact call again, this session), **Deny** and
-**In terminal**. Claude Code waits, and its prompt band says the buddy is holding it,
-with an *Answer here* button.
-
-Everything that is not a click on Allow or Deny falls back to Claude Code's own dialog:
-the terminal already focused, you switching back to it while the card is up, the turn
-interrupted, the daemon not running or crashing, a reply that does not name the exact
-call. A new card ignores clicks for its first second, so it cannot catch a click meant
-for whatever was under it. The socket is `~/.deck-guy/buddy.sock`, mode 0600.
-
-`/buddy guard on` is a separate, opt-in guard: it denies `rm -rf`, force pushes,
-`git reset --hard`, `git clean -f`, writes to block devices, `chmod 777`, piping a
+`/buddy guard on` turns on a guard, off by default. It can only say no: it denies `rm -rf`,
+force pushes, `git reset --hard`, `git clean -f`, writes to block devices, `chmod 777`, piping a
 download into a shell, and edits to `.env` / SSH keys / credential files — even in
 modes that would allow them — with a reason telling Claude to ask you.
 
 ### Many sessions
 
 He mirrors the session that most wants you — **waiting on you > failed > running >
-just finished > idle** — and every other live session stands beside him at half size,
-with a dot for its state. Hover one for its readout; click it to jump to its terminal.
-The featured session's subagents trail behind him, smaller still.
+just finished > idle** — and every other live session stands beside him at half size.
+Each one is labelled, so you know which is which without opening anything:
+
+- **A name** at its feet: the project folder, with `#1` and `#2` when two sessions share one.
+- **A colour**, on the name and as a scarf. It stays the same until the session ends, and a
+  project gets its old colour back next time if nobody else has it.
+- **The same name and dot in that session's own status line** (mod only), so the tab and the
+  creature can be matched by eye.
+- **A mark on the name:** `!` waiting on you, `×` failed, and the whole name filled in with a
+  `✓` when it has **finished and you have not looked yet**. That one stays until you click it
+  or write in that session again.
+
+When something happens he says who and what, over the one it is about:
+`api: needs permission`, `web-app: done, 4m`, `api #2: tests failed`. This works with the
+speech bubble off too; the bubble setting is about reading out every step.
+
+Hover any of them for its details, or click to keep them up for a few seconds. Names and
+colours live in `roster.py` and are kept in `~/.deck-guy/tags.json`.
+The featured session's subagents trail behind him, smaller still, in his scarf colour and
+labelled `agent: Explore` or `3 agents`, and leave when they finish. So: one creature with a
+project name per session you have open. A `claude -p` run by a script has no window to go
+back to and gets none.
 
 That script is safe to re-run and does five things:
 
@@ -257,31 +272,25 @@ GTK's linking. `notify.sh` always strips them.
 
 Drag him with the mouse to move him. In Whole border mode, drag in any direction and
 release to stick to the nearest edge; the edge and position persist in `pos.json`.
-Off and Along the bottom keep horizontal dragging. Click him and
-he **jumps you to that session's terminal** and waves. Hover him for the readout panel.
+Off and Along the bottom keep horizontal dragging. Hover him for the readout panel.
+**Click him** and he waves, keeps that session's details up for a few seconds, and takes down
+its alert and its "finished" mark; click again to put them away. The small ones work the same.
 **Right-click him for the menu**, which has:
 
 | Item | Does |
 |---|---|
-| **Speech bubble** | turns the bubble above his head on and off — remembered in `prefs.json` |
+| **Speech bubble for every step** | reads out each step as it runs. Off, he only speaks when a session needs you, finishes or fails. Remembered in `prefs.json` |
 | **Desktop notifications** | `notify-send` toasts for alerts. On by default, remembered |
 | **Alert sound** | a beep. **Off** by default, remembered. Independent of the toast |
-| **Click jumps to terminal** | what a left-click does. On by default, remembered |
-| **Answer prompts from buddy** | hold permission prompts on him while you are elsewhere — off by default, remembered |
 | **Size** | Small / Medium / Large / Huge, applied live and remembered (`--scale` overrides) |
 | **Roam** | Off (bottom strip only) / Along the bottom (wrap between screen edges) / Whole border (climb walls, turn smoothly around corners and walk upside down on the ceiling). Some idle walks become longer strolls; work and prompts bring him back to the floor. Remembered between runs |
 | **Toys → Ball** | drop a clay ball in. Drag it, flick it to throw it: it bounces off the screen edges and rolls to a stop. When he has nothing to do he watches it, jogs over and kicks it, and hops when a kick bounces well; throw it at him hard and it knocks him off his feet. Remembered |
-| Focus terminal | do it now, without clicking — still there when the click is turned off |
 | Wave / Jump! / Nap now | play a state on demand |
 | Headphones on | skip the 20s wait and put them on now |
 | Go for a stroll | start a stroll now; in Whole border mode, walk one complete lap |
 | Peek at edge / Slide down wall / Drop from ceiling | in Whole border mode, try the behaviour for his current edge; shown while idle |
 | Costume: … | force a costume, for checking the art |
 | Quit | stop the daemon, **and keep him stopped** |
-
-With no session running (it finished, he is napping, or the daemon restarted) the click
-and **Focus terminal** go back to the terminal the last session ran in, as long as that
-window is still open. It is kept in `~/.deck-guy/last_terminal.json`.
 
 **Throw him.** In Whole border mode, drag him and let go while still moving: he flies
 with the speed you flicked him at, spinning. Whatever wall or ceiling he reaches first,
@@ -305,42 +314,9 @@ also start the appropriate behaviour from the right-click menu. Choose Nap now w
 is on the ceiling for a hanging nap, with a gentle sway and zzz drifting down.
 
 The buddy hides while the active X11 application is full-screen, then returns when it
-leaves full-screen. Held approval cards go back to the terminal while he is hidden. This
-guard needs `xprop` (`x11-utils` on Debian/Ubuntu); native Wayland windows that the
-compositor does not expose to XWayland cannot be detected.
-
-Turning the bubble off leaves the hover panel working, so the same information is one hover
-away rather than gone.
-
-### Jumping to the terminal
-
-The badge tells you a session is waiting on you. Clicking him takes you there — the window
-that session is running in comes to the front.
-
-Nothing in a hook payload says which window that is, so `notify.sh` records its own place
-in the process tree instead, and the daemon matches that against the pids the window
-manager reports:
-
-```
-hook → zsh → claude → zsh → code → code → systemd
-                                   ^^^^
-                                   owns the window
-```
-
-Nearest ancestor wins, so you land on the terminal rather than on its grandparent. If one
-process owns several windows — an editor with two projects open — the one whose title names
-the session's project wins, then whichever you used most recently.
-
-**X11 and XWayland only.** A terminal running as a native Wayland client cannot be raised by
-another client, by anyone, ever. When the jump is impossible he **copies the session's `cwd`
-to the clipboard and says so in the bubble**, rather than doing nothing and letting you
-think the click missed.
-
-Window lookup uses `libwnck` if its typelib is installed and falls back to forking `xprop`
-if not; neither is required at install time and the failure is reported, not hidden.
-
-Turn the click off from the menu if you would rather he never moved your focus — **Focus
-terminal** stays in the menu either way.
+leaves full-screen. A full-screen terminal or editor does not count while a session is
+running; recognising one needs libwnck. Native Wayland windows that the compositor does not
+expose to XWayland cannot be detected.
 
 **The toast and the sound are two switches because they are two situations**, and all four
 combinations do something:
@@ -372,7 +348,7 @@ are not looking at.
 
 | What happened | What he does |
 |---|---|
-| Claude needs permission, or has been waiting on your input | amber `!` on his shoulder, he waves, the bubble holds the message and a running clock |
+| Claude needs permission, or has been waiting on your input | amber `!` on his shoulder, he waves, the bubble says which session and keeps a running clock |
 | A question dialog is open — Claude's own, or a mod's (commit-guard's approve / task ID) | the same, with the question as the message, until you answer |
 | Still unanswered after 10s | a desktop toast, plus a beep if you turned sound on |
 | Still unanswered after 5 min | one repeat of both, and then it stops |
@@ -387,8 +363,9 @@ of a prompt sitting unanswered. Raise them if that turns out to be too keen.
 design: the badge is cleared by the next hook event of any kind, so approving, denying, or
 just carrying on all switch it off. Nothing here waits for a timeout.
 
-Clicking him acknowledges an alert without answering it — the badge goes, the alert stays
-gone until it clears on its own, and a *new* prompt gets a new badge.
+Clicking him acknowledges that session's alert without answering it — the badge goes, the
+alert stays gone until it clears on its own, and a *new* prompt gets a new badge. Another
+session's prompt keeps its own alert until you have seen that one too.
 
 Two honest limits:
 
@@ -548,7 +525,7 @@ is how both of the last two real bugs were found.
 | Badge stays up after you answered | `PostToolUse` and `PermissionDenied` are missing from `settings.json`; without them nothing tells him you replied |
 | Badge but never a toast or a sound | `grep alerts: guy.log` shows the thresholds he actually loaded; `grep toast guy.log` shows every one he sent. Answering or clicking him inside 10s is the alarm working |
 | Toast but no sound | no player that reads Ogg — see the `alerts.py` note above; `aplay` on its own does not count |
-| He slumps for no reason | a session went 45s mid-tool without a hook. Usually a terminal closed with Claude still running; click him to clear it |
+| He slumps for no reason | a session went 45s without a heartbeat (mod) or a hook (hooks mode). Usually a terminal closed with Claude still running; click him to clear it |
 | Sprites look wrong after editing `sprites.py` | re-run `python3 build_sheet.py`, then restart the daemon |
 | `pgrep -f claude-buddy/guy.py` finds nothing | he was launched by relative path; match `guy\.py` or read `daemon.pid` |
 
@@ -557,17 +534,22 @@ is how both of the last two real bugs were found.
 ## What is in here
 
 ```
-guy.py           the daemon: window, animation, state machine
+guy.py           the daemon: the window, its frame loop, sessions and alerts
+moods.py         what each state and command looks like, one table  <- start here to teach him something
+creature.py      his state machine: modes, walks, jumps, falls, naps
+pointer.py       clicks, drags, throws and the right-click menu
+readout.py       bubble, hover panel and badges: what they say, where they go
+crowd.py         the other sessions' avatars and the subagents' sidekicks
 vector.py        draws him: body, clay lighting, weight, feet, thinking spark, laptop
 face.py          eyes, brows, mouth and the expressions between them
 costume.py       every outfit and what he does in it, headphones included  <- new outfits go here
 vector_motion.py springs, blinks and oscillators everything moves on
 vector_art.svg   his body's shapes; vector_props.svg the badges, zzz, puffs, shadows
 build_vector.py  compiles the SVGs to vector_paths.py / vector_prop_paths.py; --preview
-sprites.py       animation timing, tool -> costume table, the remaining small props
+sprites.py       animation timing and the remaining small props
 build_sheet.py   the old atlas baker, kept for the pixel-art history
 mod/deck-buddy/  the Claude Code mod: session state, metrics, subagents, prompts
-bridge.py        the socket the mod asks over; held prompts and their answers
+bridge.py        the socket the mod reaches him on: is he up, wave, and a session's name
 layout.py        where the other sessions' avatars and the sidekicks stand
 roam.py          rounded border positions and body rotation, independent of GTK
 sessions.py      live sessions: parse, reap, work out what to call the target
@@ -575,12 +557,17 @@ bubble.py        the speech bubble, hover panel and context meter
 transcript.py    tails the transcript JSONL for tokens, context and cost (hook sessions)
 prices.py        the price table and context windows  <- this one rots, check it
 alerts.py        who is waiting on you, escalation, toasts and sound
-windows.py       pid chain -> X window -> raise it, and an honest "cannot"
+roster.py        which session is which: names, colours, news, "finished, not seen yet"
+windows.py       is a full-screen window in the way, and is it a terminal
 dump_transcript.py  what is really in a transcript today; run it when numbers look wrong
+run_tests.py     every suite at once, off-screen, on a throwaway copy  <- run this one
+test_moods.py    every row of the table, every kind of command
+test_truth.py    no false alarms, no cheering at failures, no freezing
 test_sessions.py python3 test_sessions.py    (no display needed)
 test_transcript.py  python3 test_transcript.py  (no display needed)
 test_alerts.py   python3 test_alerts.py      (no display needed)
-test_windows.py  python3 test_windows.py     (live checks skipped without a display)
+test_windows.py  python3 test_windows.py     (no display needed)
+test_roster.py   names, colours, news and marks, then the real window  (second half needs a display)
 test_interactions.py  clicking him at the worst possible moment  (needs a display)
 test_mod.py      bridge over a real socket, layout, mod sessions  (no display needed)
 test_costume.py  every outfit drawn for seconds on end, what puts them on and off  (no display needed)
@@ -597,6 +584,7 @@ phases/          HUD and roaming plans, with current status in phases/README.md
 To add a new activity: add its name to `NAMES` in `costume.py` with a `_move_<name>` (what
 it does to his arms and gaze each frame) and a `_draw_<name>` (the outfit, in his 40×32
 grid — his head's top edge is y=12, his right hand is `_hand(rig)`), add a `COSTUMES` timing
-entry in `sprites.py`, and map the tool in `TOOL_COSTUME`. No new branch in the state
+entry in `sprites.py`, a face in `face.py`, and say when he wears it in `moods.py` (a tool in
+`TOOL_COSTUME`, a kind of command in `KINDS`, or a row in `TABLE`). No new branch in the state
 machine. `python3 test_costume.py` draws it for seconds on end; `build_vector.py --preview`
 shows it.

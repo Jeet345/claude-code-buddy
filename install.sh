@@ -19,6 +19,17 @@ PY="env -u LD_LIBRARY_PATH -u GTK_PATH -u GIO_MODULE_DIR python3"
 say() { printf '%s\n' "$*"; }
 die() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
+# Is this pid him? After a crash or a reboot the number left in daemon.pid can be
+# anybody's. All builtins, no forks.
+is_buddy() {
+    local arg
+    [ -n "$1" ] && [ -r "/proc/$1/cmdline" ] || return 1
+    while IFS= read -r -d '' arg; do
+        case "$arg" in guy.py|*/guy.py) return 0 ;; esac
+    done < "/proc/$1/cmdline" 2>/dev/null
+    return 1
+}
+
 # ---- 1. dependencies -------------------------------------------------------
 # This exercises the exact call that fails when python3-gi-cairo is missing,
 # rather than just importing cairo, which succeeds either way.
@@ -84,7 +95,7 @@ fi
 # each other.
 if [ -r "$D/daemon.pid" ]; then
     read -r oldpid < "$D/daemon.pid"
-    if [ -n "$oldpid" ] && kill -0 "$oldpid" 2>/dev/null; then
+    if is_buddy "$oldpid"; then
         kill "$oldpid" 2>/dev/null
         for _ in 1 2 3 4 5 6 7 8 9 10; do
             kill -0 "$oldpid" 2>/dev/null || break
@@ -109,9 +120,8 @@ say "art OK    vector_paths.py + vector_prop_paths.py"
 
 # ---- 4. the mod, or the hooks ----------------------------------------------
 # The mod sees everything the hooks did and more (thinking vs writing, live
-# metrics, subagents, the exact call behind a permission prompt), costs no
-# fork per tool call, and is what lets him answer prompts. Hooks remain for a
-# CLI that cannot load it.
+# metrics, subagents), and costs no fork per tool call. Hooks remain for a CLI
+# that cannot load it.
 WIRE=hooks
 if [ "${1:-}" != "--hooks" ]; then
     if ! command -v claude >/dev/null 2>&1; then
@@ -189,7 +199,7 @@ EOF
 chmod +x "$D/notify.sh"
 "$D/notify.sh" --ensure idle
 sleep 1
-if [ -r "$D/daemon.pid" ] && kill -0 "$(cat "$D/daemon.pid")" 2>/dev/null; then
+if [ -r "$D/daemon.pid" ] && is_buddy "$(cat "$D/daemon.pid")"; then
     say "running   pid $(cat "$D/daemon.pid")   log: $D/guy.log"
 else
     say "warn: daemon did not start - read $D/guy.crash.log, or run '$PY $D/guy.py --no-log'"
@@ -198,8 +208,6 @@ say "Keep this folder where it is: the mod and hooks run him from $D."
 say "If you move it, run ./install.sh again from the new place."
 if [ "$WIRE" = mod ]; then
     say "Restart Claude Code (or run /reload-plugins) to load the mod. /buddy shows its status."
-    say "Answering prompts from the buddy is off until you turn it on: /buddy approve on,"
-    say "or right-click him -> Answer prompts from buddy."
 else
     say "Restart Claude Code to load the hooks."
 fi

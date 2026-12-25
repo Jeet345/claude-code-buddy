@@ -515,17 +515,14 @@ if guy.Gdk.Display.get_default():
             d._update_input_shape(bbox)
             ok("rotated body hitbox stays on screen", bbox[0] >= 0 and bbox[1] >= 0
                and bbox[0] + bbox[2] <= d.win_w and bbox[1] + bbox[3] <= d.win_h)
-            for widget in (d.bubble, d.panel, d.card):
+            for widget in (d.bubble, d.panel):
                 d.bubble.set("")
                 d.panel.set([])
-                d.card.set("")
                 if widget is d.bubble:
                     widget.set("Hello from the border")
                     d._bubble_until = time.time() + 10
-                elif widget is d.panel:
-                    widget.set([("project", "border test"), ("step", "idle")])
                 else:
-                    widget.set("Permission", ["Bash pytest"], [("ask", "In terminal")])
+                    widget.set([("project", "border test"), ("step", "idle")])
                 d.on_draw(None, cr)
                 rect = d.readout_rect(time.time())
                 ok("edge readout is inside the screen", rect is not None and rect[0] >= 0
@@ -535,17 +532,12 @@ if guy.Gdk.Display.get_default():
                 if widget is d.bubble:
                     ok("bubble tail faces its supporting edge", widget.tail ==
                        {"floor": "bottom", "ceiling": "top", "left": "left", "right": "right"}[edge])
-                if widget is d.card:
-                    bid, button = next(iter(d.card.buttons_at(rect[:2]).items()))
-                    bx, by, bw, bh = button
-                    ok("card buttons follow the inward card origin", d._card_button(bx + bw / 2, by + bh / 2) == bid)
 
         for edge, action, label in (("floor", "peek", "Peek at edge"),
                                     ("right", "slide", "Slide down wall"),
                                     ("ceiling", "drop", "Drop from ceiling")):
             d.bubble.set("")
             d.panel.set([])
-            d.card.set("")
             c.mode, c._cue, c._cue_into = "idle", None, None
             c._dropping = False
             c.cancel_roam_action()
@@ -579,7 +571,6 @@ if guy.Gdk.Display.get_default():
                           for col in range(d.win_w - d.sp.w, d.win_w))
                 ok("a rendered peek stays visible and does not appear on the opposite edge", near > 0 and far == 0)
                 point = SimpleNamespace(button=1, x=8, y=d.ground_y-40, x_root=8, y_root=400)
-                d.click_focus = False
                 d.on_press(None, point)
                 d.on_release(None, point)
                 ok("the visible half of a peeking buddy still responds to clicks", c.mode == "cue" and not c.roam_action)
@@ -595,7 +586,6 @@ if guy.Gdk.Display.get_default():
         def drag_to(x, y, work=False, asleep=False):
             d.bubble.set("")
             d.panel.set([])
-            d.card.set("")
             c.mode, c._dropping = "idle", False
             c.y_off = 0
             c.last_activity = time.time()
@@ -649,7 +639,6 @@ if guy.Gdk.Display.get_default():
         now = run(c, 1.5, time.time())
         ok("dragging a sleeping buddy wakes him on the selected edge",
            c.mode == "idle" and c.border_s is not None and c.border.pose(c.border_s)[3] == "ceiling")
-        d.click_focus = False
         before = (c.x, c.border_y, c.border_s)
         bx, by, bw, bh = c.body_bbox(d.ground_y)
         press = SimpleNamespace(button=1, x_root=1000, y_root=1000, x=bx+bw/2, y=by+bh/2)
@@ -688,22 +677,17 @@ if guy.Gdk.Display.get_default():
             ok("roam mode switch remains drivable", c.border_s is None and not c._dropping)
         # Finish an asynchronous guard probe through the real GLib main context.
         d.args.demo = False
-        d.approvals.enabled = True
-        d.approvals.focused = lambda sid: False
-        d.approvals.ask({"id": "fullscreen-test", "session_id": "test", "tool": "Bash"})
         with patch.object(guy.windows, "fullscreen_window", return_value=0x123), \
-                patch.object(d, "_is_session_terminal", return_value=False):
+                patch.object(d, "_where_you_work", return_value=False):
             d.poll_fullscreen(time.time())
         ok("full-screen guard hides the buddy", d._fullscreen_app and not d.get_visible())
-        ok("full-screen guard releases held prompts", d.approvals.wait("fullscreen-test", timeout=0)["decision"] == "ask")
-        ok("hidden buddy leaves new prompts in the terminal", d._focused("unknown") is True)
         with patch.object(guy.windows, "fullscreen_window", return_value=0):
             d.poll_fullscreen(time.time() + 2)
         ok("full-screen guard restores the buddy", not d._fullscreen_app and d.get_visible())
         with patch.object(guy.windows, "fullscreen_window", return_value=0x456), \
-                patch.object(d, "_is_session_terminal", return_value=True):
+                patch.object(d, "_where_you_work", return_value=True):
             d.poll_fullscreen(time.time() + 4)
-        ok("a full-screen session terminal keeps him on screen",
+        ok("a full-screen terminal keeps him on screen",
            not d._fullscreen_app and d.get_visible())
         calls = []
         with patch.object(guy.windows, "fullscreen_window", side_effect=lambda: calls.append(1) or 0):

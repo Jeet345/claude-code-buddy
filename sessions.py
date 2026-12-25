@@ -21,6 +21,7 @@ from pathlib import Path
 
 from gi.repository import Gio, GLib
 
+import moods
 from transcript import Metrics, TranscriptReader
 
 ROOT = Path(os.environ.get("DECK_GUY_HOME") or Path.home() / ".deck-guy")
@@ -30,6 +31,7 @@ STEPS_DIR = ROOT / "steps"          # notify.sh keeps its turn timestamps here
 STALE_SECS = 45       # no heartbeat this long and the session is presumed dead
 HOLD_SECS = 20        # an idle featured session keeps the buddy this long
 REAP_SECS = 5         # how often we look for those
+WAKE_GRACE = 20       # secs after a suspend for a live session to beat again
 LABEL_MAX = 46        # characters of "Tool target" that fit above his head
 
 
@@ -143,28 +145,34 @@ class Session:
         # which is exactly what makes an answered prompt stop shouting.
         self.alert = _text(d.get("alert"))
         self.alert_msg = _text(d.get("alert_msg"))
-        # Phase 4. The hook's own ancestry, nearest first, as recorded by
-        # notify.sh: the only trace of which window this session is sitting in.
-        # Kept as ints and silently dropped if malformed - this feeds a window
-        # lookup, not an assertion, and a bad entry simply matches nothing.
-        self.pids = _pids(d.get("pids"))
         # Written by the deck-buddy mod rather than notify.sh. The mod says
         # what hooks never could - thinking vs writing, live metrics straight
         # from the engine, the subagents it spawned - so a mod session needs
         # no transcript tailing at all.
         self.source = _text(d.get("source")) or "hooks"
         self.phase = _text(d.get("phase"))
-        self.pending = d.get("pending") if isinstance(d.get("pending"), dict) else None
-        self.agents = [a for a in d.get("agents") or [] if isinstance(a, dict)] \
+        # One that has handed its answer back is done, whatever the list says: a
+        # session that opened with an older mod never hears it end.
+        self.agents = [a for a in d.get("agents") or [] if isinstance(a, dict)
+                       and not str(a.get("tool") or "").startswith("SubagentHandback")] \
             if isinstance(d.get("agents"), list) else []
+        # What only the mod can say. `last` is the step that just ended well,
+        # `failed` the one that just did not,
+        # `ended` how the turn did, `failure` the engine's own word for why it
+        # failed, `background` how many tasks outlived it, and `limit` the
+        # fullest rate-limit window in percent.
+        self.last = d.get("last") if isinstance(d.get("last"), dict) else None
+        self.failed = d.get("failed") if isinstance(d.get("failed"), dict) else None
+        self.ended = _text(d.get("ended"))
+        self.failure = _text(d.get("failure"))
+        self.background = int(_num(d.get("background")))
+        self.limit = _num(d.get("limit"))
         if self.source == "mod":
             self.metrics = _metrics(d.get("metrics"))
 
     # The hook rewrites the whole file each event, and not every event carries
     # every field, so keep the last non-empty value we were told.
     def inherit(self, old):
-        if not self.pids and getattr(old, "pids", None):
-            self.pids = old.pids
         for field in ("cwd", "transcript_path", "permission_mode"):
             if not getattr(self, field) and getattr(old, field, ""):
                 setattr(self, field, getattr(old, field))
@@ -188,16 +196,20 @@ class Session:
         return describe(self.tool, self.input, self.cwd)
 
     @property
+    def mood(self):
+        """The row of moods.TABLE this session is on right now."""
+        return moods.mood_of(self)
+
+    @property
+    def outfit(self):
+        return moods.outfit_of(self, self.mood)
+
+    @property
     def label(self):
         """What goes in the bubble: `Bash pytest -q`, `Edit src/auth.py`."""
-        if self.state == "jump":
-            return "done"
-        # Only a mod session knows its phase; for one, the model's own turn
-        # outranks the tool that finished a moment ago.
-        if self.state == "working" and self.phase == "thinking":
-            return "thinking"
-        if self.state == "working" and self.phase == "responding":
-            return "writing"
+        words = self.mood.label
+        if words:
+            return words
         if not self.tool:
             return "thinking" if self.state == "working" else ""
         return elide(f"{self.tool} {self.target}".strip())
@@ -209,15 +221,7 @@ class Session:
         One rule, written down, so which session he mirrors is predictable:
         waiting on you > failed > running > just finished > idle.
         """
-        if self.pending or self.alert in ("permission_prompt", "elicitation_dialog"):
-            return 4
-        if self.state == "error" or self.alert in ("session_failed", "tool_failed"):
-            return 3
-        if self.state == "working":
-            return 2
-        if self.state == "jump":
-            return 1
-        return 0
+        return self.mood.priority
 
     @property
     def alert_label(self):
@@ -297,25 +301,6 @@ def _metrics(v):
     return m
 
 
-def _pids(v):
-    """`"36927,36079,9403"` -> `[36927, 36079, 9403]`, order preserved.
-
-    Order is the meaning here - nearest ancestor first - so this sorts nothing
-    and de-duplicates nothing. Anything unparseable is dropped rather than
-    raised, on the same principle as `_text`: a malformed entry costs us one
-    candidate window, and there is no reading of a broken pid worth a traceback
-    on the draw tick.
-    """
-    out = []
-    for part in (_text(v) or "").split(","):
-        part = part.strip()
-        if part.isdigit():
-            n = int(part)
-            if n > 1:
-                out.append(n)
-    return out
-
-
 # ---------------------------------------------------------------------- store
 class SessionStore:
     """Watches the sessions directory. Calls `on_change` when anything moves.
@@ -335,6 +320,8 @@ class SessionStore:
         self._readers = {}         # session id -> TranscriptReader
         self._monitor = None
         self._pending = 0
+        self._last_reap = time.time()
+        self._grace_until = 0.0    # after a suspend, how long nobody is presumed dead
         self.reload()
 
     def start(self):
@@ -370,6 +357,12 @@ class SessionStore:
         # here rather than going quiet for the rest of the daemon's life.
         if self._monitor is not None and not SESSIONS_DIR.exists():
             self._watch()
+        # Asleep with the laptop lid shut, nobody's heart beat. Give the
+        # sessions one round to say so before burying them all.
+        now = time.time()
+        if now - self._last_reap > REAP_SECS * 4:
+            self._grace_until = now + WAKE_GRACE
+        self._last_reap = now
         self.reload(True)
         return True
 
@@ -384,7 +377,7 @@ class SessionStore:
             try:
                 data = json.loads(path.read_text())
             except (OSError, ValueError):
-                # Half-written. The mod cannot rename into place, so this does
+                # Half-written. An older mod wrote in place, so this does
                 # happen; keep the last good reading instead of letting the
                 # session blink out of existence for one frame.
                 old = self.sessions.get(path.stem)
@@ -395,7 +388,7 @@ class SessionStore:
             old = self.sessions.get(s.id)
             if old:
                 s.inherit(old)
-            if s.state == "ended" or s.stale(now, self.stale):
+            if s.state == "ended" or (s.stale(now, self.stale) and now > self._grace_until):
                 _reap(path, s.id)
                 self._readers.pop(s.id, None)
                 continue
@@ -430,7 +423,8 @@ class SessionStore:
         return {k: (s.state, s.tool, s.label, s.ts, s.alert, s.alert_msg,
                     getattr(s.metrics, "context", 0),
                     round(getattr(s.metrics, "cost", 0.0), 4),
-                    (s.pending or {}).get("id"), len(s.agents))
+                    len(s.agents), s.phase,
+                    s.background, (s.last or {}).get("at"), (s.failed or {}).get("at"), s.permission_mode)
                 for k, s in sessions.items()}
 
     def live(self):

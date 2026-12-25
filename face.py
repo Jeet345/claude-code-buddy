@@ -85,6 +85,15 @@ EXPRESSIONS = {
     "reading":   {"smile": 0.2, "squint": 0.08, "brow_y": 0.15, "mouth_w": 0.8},
     "determined": {"smile": 0.2, "squint": 0.1, "brow_y": -0.25, "brow_tilt": -0.5,
                    "mouth_w": 0.85},
+    "wince":     {"smile": -0.55, "open": 0.3, "mouth_w": 1.15, "wave": 0.45, "squint": 0.62,
+                  "brow_y": -0.05, "brow_tilt": 0.75, "lid_tilt": -0.2},
+    "asking":    {"smile": 0.15, "open": 0.4, "mouth_w": 0.55, "brow_y": 0.8, "brow_asym": 0.9,
+                  "eye_scale": 1.14, "gaze": (0.0, -0.35)},
+    "proud":     {"smile": 1.0, "mouth_w": 1.3, "happy": 1.0, "blush": 1.0, "brow_y": 0.7},
+    "tired":     {"smile": -0.15, "open": 0.2, "mouth_w": 0.8, "squint": 0.6, "lid_tilt": -0.45,
+                  "brow_y": -0.1, "brow_tilt": 0.6, "gaze": (0.0, 0.5)},
+    "oops":      {"smile": -0.1, "mouth_w": 0.8, "mouth_x": -0.7, "wave": 0.35, "brow_y": 0.75,
+                  "brow_tilt": 0.35, "eye_scale": 1.1, "gaze": (-0.8, -0.2)},
     "vibing":    {"smile": 0.75, "happy": 1.0, "blush": 0.3, "brow_y": 0.25},
     "curious":   {"smile": 0.25, "open": 0.15, "mouth_w": 0.7, "brow_asym": 0.7,
                   "brow_y": 0.35, "eye_scale": 1.08},
@@ -100,6 +109,9 @@ ANIM_EXPRESSION = {
     "error": "dizzy", "wake": "surprised", "wave": "waving",
     "read": "reading", "write": "writing", "build": "determined",
     "scan": "curious", "cook": "content",
+    "test": "curious", "git": "focused", "pack": "content", "shell": "focused",
+    "magic": "content", "plug": "curious", "plan": "focused", "sweep": "content",
+    "wait": "content",
 }
 
 

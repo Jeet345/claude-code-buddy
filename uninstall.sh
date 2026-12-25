@@ -38,6 +38,17 @@ quiet() { if [ "$dry" = 1 ]; then printf '  would: %s\n' "$*"; else "$@" >/dev/n
 # rehearsal read like the real thing.
 done_say() { [ "$dry" = 1 ] || say "$@"; }
 
+# Is this pid him? After a crash or a reboot the number left in daemon.pid can be
+# anybody's. All builtins, no forks.
+is_buddy() {
+    local arg
+    [ -n "$1" ] && [ -r "/proc/$1/cmdline" ] || return 1
+    while IFS= read -r -d '' arg; do
+        case "$arg" in guy.py|*/guy.py) return 0 ;; esac
+    done < "/proc/$1/cmdline" 2>/dev/null
+    return 1
+}
+
 [ "$dry" = 1 ] && say "dry run - nothing will be changed"
 
 # ---- 1. stop him -----------------------------------------------------------
@@ -47,7 +58,7 @@ done_say() { [ "$dry" = 1 ] || say "$@"; }
 stopped=0
 if [ -r "$D/daemon.pid" ]; then
     read -r pid < "$D/daemon.pid"
-    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    if is_buddy "$pid"; then
         if [ "$dry" = 1 ]; then
             say "  would: kill $pid and wait for it to exit"
         else
@@ -56,7 +67,7 @@ if [ -r "$D/daemon.pid" ]; then
                 kill -0 "$pid" 2>/dev/null || break
                 sleep 0.2
             done
-            kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
+            is_buddy "$pid" && kill -9 "$pid" 2>/dev/null
         fi
         stopped=1
     fi
@@ -157,7 +168,7 @@ if [ -e "$ROOT" ]; then
 else
     say "state     nothing at $ROOT"
 fi
-run rm -f "$D/daemon.pid" "$D/state.json" "$D/prompt_ts" "$D/guy.crash.log"
+run rm -f "$D/daemon.pid" "$D/daemon.lock" "$D/state.json" "$D/prompt_ts" "$D/guy.crash.log"
 
 # ---- 4. --purge only -------------------------------------------------------
 # His position and his three switches are the only things here a person would

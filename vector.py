@@ -396,6 +396,34 @@ def body_inset(scale):
             int((VW - (bx + bw)) * scale))
 
 
+def draw_question(cr, x, y, w, h, alpha=1.0):
+    """The `?` badge: a question for you, in its own blue so it is not taken for
+    the amber `!` of something being blocked."""
+    cx, cy, r = x + w / 2.0, y + h / 2.0, min(w, h) * 0.46
+    cr.save()
+    cr.push_group()
+    cr.arc(cx, cy, r, 0, math.tau)
+    g = cairo.RadialGradient(cx - r * 0.35, cy - r * 0.4, r * 0.1, cx, cy, r)
+    g.add_color_stop_rgb(0, 0.52, 0.76, 1.0)
+    g.add_color_stop_rgb(1, 0.18, 0.45, 0.85)
+    cr.set_source(g)
+    cr.fill_preserve()
+    cr.set_line_width(max(1.0, r * 0.14))
+    cr.set_source_rgb(0.08, 0.20, 0.42)
+    cr.stroke()
+    cr.set_source_rgb(1, 1, 1)
+    cr.set_line_cap(cairo.LINE_CAP_ROUND)
+    cr.set_line_width(r * 0.27)
+    cr.arc(cx, cy - r * 0.24, r * 0.32, math.pi, math.pi * 2.3)
+    cr.line_to(cx, cy + r * 0.24)
+    cr.stroke()
+    cr.arc(cx, cy + r * 0.60, r * 0.16, 0, math.tau)
+    cr.fill()
+    cr.pop_group_to_source()
+    cr.paint_with_alpha(alpha)
+    cr.restore()
+
+
 class Sheet:
     """Animation metadata, with no atlas behind it.
 
@@ -444,11 +472,12 @@ class Sheet:
 
 class Rig:
     def __init__(self, seed=None):
+        self.scarf = None              # (r, g, b): the colour of the session he shows
         self.p = {n: Spring(v, k=k, damping=d) for n, (v, k, d) in PARAMS.items()}
         self.arm_l = Follow(0.0, k=58.0, damping=0.45)
         self.arm_r = Follow(0.0, k=49.0, damping=0.42)
         self.blink = Blink(seed=seed)
-        self.breath = Breath(rate=0.25)
+        self.breath = Breath(rate=0.25, seed=seed)
         self.face = Face(seed=seed)
         self.wardrobe = costume.Wardrobe(seed=seed)
         self.listening = False       # set by the daemon: headphones on, waiting for you
@@ -802,6 +831,8 @@ class Rig:
         cr.paint()
         cr.restore()
 
+        if self.scarf:
+            self._draw_scarf(cr, self.scarf)
         self.face.draw(cr, skin=skin)
         self.wardrobe.draw(cr, self, skin)
         self._draw_thought(cr, facing)
@@ -812,6 +843,47 @@ class Rig:
         cr.scale(w / VW, h / VH)
         self._draw_particles(cr, "confetti")
         cr.restore()
+
+    def _draw_scarf(self, cr, rgb):
+        """A scarf in his session's colour, knotted at one side. Low enough to
+        leave his mouth alone, wide enough to show past a book or a laptop."""
+        x, _y, w, _h = art.BOXES["body"]
+        x0, x1 = x - 0.35, x + w + 0.35
+        dark = tuple(c * 0.52 for c in rgb)
+        light = tuple(c + (1.0 - c) * 0.30 for c in rgb)
+        sway = max(-0.8, min(0.8, self.drift.x * 0.05))
+
+        def end():                                  # the loose end, behind the wrap
+            cr.move_to(x0 + 2.6, 25.0)
+            cr.line_to(x0 + 5.6, 25.0)
+            cr.line_to(x0 + 5.3 + sway, 29.3)
+            cr.line_to(x0 + 2.1 + sway, 29.0)
+            cr.close_path()
+
+        def wrap():
+            cr.move_to(x0, 23.0)
+            cr.curve_to(x0 + w * 0.3, 24.0, x1 - w * 0.3, 24.0, x1, 23.0)
+            cr.line_to(x1, 25.4)
+            cr.curve_to(x1 - w * 0.3, 26.6, x0 + w * 0.3, 26.6, x0, 25.4)
+            cr.close_path()
+
+        def knot():
+            cr.new_sub_path()
+            cr.arc(x0 + 4.0, 25.0, 1.55, 0, math.tau)
+            cr.close_path()
+
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        g = cairo.LinearGradient(0, 22.8, 0, 28.5)
+        g.add_color_stop_rgb(0.0, *light)
+        g.add_color_stop_rgb(0.45, *rgb)
+        g.add_color_stop_rgb(1.0, *(c * 0.80 for c in rgb))
+        for shape in (end, wrap, knot):
+            shape()
+            cr.set_source(g)
+            cr.fill_preserve()
+            cr.set_source_rgb(*dark)
+            cr.set_line_width(0.55)
+            cr.stroke()
 
     def _draw_form(self, cr):
         """Light from the upper left, painted over the flat fill. Every layer
@@ -904,7 +976,7 @@ class Rig:
         if a < 0.02:
             return
         grow = 0.4 + 0.6 * (1.0 - (1.0 - a) ** 3)       # ease-out pop
-        hat = self.wardrobe.name in ("build", "cook")
+        hat = self.wardrobe.name in costume.HATS
         cx = 20.0
         cy = (-3.4 if hat else 3.6) + math.sin(self.t * 1.6) * 0.4
         top = 5.0 if hat else 11.6

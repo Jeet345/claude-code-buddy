@@ -85,11 +85,22 @@ for name in costume.NAMES:
         ok(f"{name}: draws facing left", False, repr(exc))
 
 # A costume has to change what is on screen, or it is not being drawn at all.
-plain = painted(run(vector.Rig(seed=1), creature("idle"), 1.0, draw=True))
-for name in ("read", "build", "cook"):
-    dressed = painted(run(vector.Rig(seed=1), creature(name), 1.0, draw=True))
-    ok(f"{name}: covers more of the frame than no costume", dressed > plain,
-       f"{dressed} vs {plain}")
+# Changed pixels, not covered ones: a book held in front of him covers nothing
+# his body did not, and his breathing alone could decide that comparison.
+def picture(name, seed=1):
+    return bytes(run(vector.Rig(seed=seed), creature(name), 1.0, draw=True).get_data())
+
+
+def changed(a, b):
+    return sum(1 for i in range(0, len(a), 4) if max(abs(a[i + k] - b[i + k]) for k in range(4)) > 60)
+
+
+plain = picture("idle")
+for name in costume.NAMES:
+    if name != "listen":
+        n = changed(plain, picture(name))
+        ok(f"{name}: changes the picture", n > 400, n)
+ok("and nothing else does: same seed, same picture", plain == picture("idle"))
 
 
 # ------------------------------------------------ 2. what turns them on and off
