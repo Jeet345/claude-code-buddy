@@ -90,6 +90,58 @@ else:
     d.store._reap_tick()
     ok("a session that never beats again is buried after all", "a" not in d.store.sessions)
 
+    # The frame after a resume comes before the reaper's next look, and so may
+    # another session's beat. Neither may take the night for a crash.
+    for f in S.SESSIONS_DIR.glob("*.json"):
+        f.unlink()
+    write("a")
+    d = deck()
+    c = d.creature
+    d.on_sessions(d.store)
+    slept = time.time() - 9000
+    write("a", ts=slept, heartbeat=slept)
+    d.store.sessions["a"].heartbeat = c.last_activity = slept
+    d.store._clock_gap = getattr(d.store, "_clock_gap", 0) - 9000
+    d.hear_heartbeat(time.time())
+    c.update(0.03, time.time())
+    check("the first frame after a suspend raises no alarm", (c.mode, d.alerts.pending()), ("working", []))
+    d.store._grace_until = 0
+    d.store._clock_gap = getattr(d.store, "_clock_gap", 0) - 9000
+    d.store.reload(True)
+    ok("nor does the first beat of a neighbour bury him", "a" in d.store.sessions and not d.store.lost)
+
+    # Only a session that is working can go silent. One that finished long ago
+    # and is shown because the busy one stopped has nothing to answer.
+    for f in S.SESSIONS_DIR.glob("*.json"):
+        f.unlink()
+    now = time.time()
+    write("busy", ts=now)
+    write("done", state="jump", ts=now - 100, prompt_ts=now - 200)
+    d = deck()
+    c = d.creature
+    d.on_sessions(d.store)
+    check("he shows the busy one", (d.store.featured().id, c.mode), ("busy", "working"))
+    write("busy", state="idle", ts=now)
+    d.store.reload(True)
+    check("then the finished one, out of his work clothes", (d.store.featured().id, c.mode), ("done", "idle"))
+    c.last_activity = now - 100
+    d.dress("read")
+    check("dressed from the menu he works", c.mode, "working")
+    for s in (0, 10, 50):
+        d.hear_heartbeat(now + s)
+        c.update(0.03, now + s)
+    check("and changes back without calling anybody dead", (c.mode, d.alerts.pending()), ("idle", []))
+
+    # A wide screen takes longer to cross than the old fixed fifteen seconds.
+    c.mode, c.border_s, c.border_y, c.angle = "idle", None, None, 0.0
+    c.set_limits(0, 5000)
+    c.x = 100.0
+    ok("he sets off across it", c.walk_to(2500, now))
+    for i in range(600):
+        if c.mode == "patrol":
+            c._update_patrol(0.05, now + i * 0.05)
+    ok("and gets there", c.arrived and abs(c.x - 2500) < 1, c.x)
+
     # ------------------------------------------------------ 2. failure, not a party
     d = deck()
     c = d.creature

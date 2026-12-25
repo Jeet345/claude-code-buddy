@@ -241,3 +241,35 @@ test('saying no to a call is not a failure of it', async ($, on) => {
   await $.tool.call({ tool: 'Bash', command: 'x' })
   expect(w.doc().alert).toBe('')
 })
+
+test('tidying up after a finished turn does not finish it again', async ($, on) => {
+  const w = world(on)
+  const of = () => w.doc() as any
+  const said = [{ role: 'user' as const, text: 'hi', toolUses: [] }]
+  on('session.compact', () => ({ messages: said }))
+  on('classic.StopFailure', () => ({}))
+  await w.clock.advance(5_000)
+  await start($)
+  await $.classic.StopFailure({ error: 'overloaded' } as any)
+  const ended = of().ts
+  await w.clock.advance(60_000)
+  await $.session.compact({ trigger: 'manual', messages: said } as any)
+  expect([of().state, of().phase, of().ts]).toEqual(['error', '', ended])
+})
+
+test('a /clear heard from the classic hook starts with a clean slate too', async ($, on) => {
+  const w = world(on)
+  const of = (sid: string) => JSON.parse(w.files.get(`/home/t/.deck-guy/sessions/${sid}.json`) ?? '{}')
+  on('classic.SessionStart', () => ({}))
+  on('tool.call', () => ({ result: {} }))
+  w.engine.asked = [{ role: 'user', text: 'Please fix the login bug', toolUses: [] }]
+  await start($)
+  await $.command.run({ command: 'buddy', args: 'name payments' } as any)
+  await $.tool.call({ tool: 'Bash', command: 'npm test' })
+  expect([of('s1').topic, of('s1').given]).toEqual(['fix login bug', 'payments'])
+  w.engine.sid = 's2'
+  w.engine.asked = []
+  await $.classic.SessionStart({ source: 'clear', session_id: 's2', cwd: '/w' } as any)
+  expect(of('s1').state).toBe('ended')
+  expect([of('s2').state, of('s2').topic, of('s2').given, of('s2').last, of('s2').tool]).toEqual(['idle', '', '', null, ''])
+})

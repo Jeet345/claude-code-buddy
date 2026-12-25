@@ -711,7 +711,7 @@ class Creature:
         if self.mode != "patrol":
             self.mode = "patrol"
             self._play("patrol")
-        self._patrol_until = now + 15
+        self._patrol_until = now + max(15.0, abs(self._target_x - self.x) / JOG_SPEED + 2.0)
         return True
 
     def _update_walk_to(self, dt, now):

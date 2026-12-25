@@ -114,11 +114,14 @@ ok("nor unseen either", not r.unseen("a"))
 
 r.sync([sess("a", state="working", ts=T + 400, prompt=T + 400)], T + 400)
 check("an agent still running: not done yet",
-      r.sync([sess("a", state="jump", ts=T + 410, prompt=T + 400, background=1)], T + 412), [])
+      r.sync([sess("a", state="jump", ts=T + 410, prompt=T + 400, background=1, agents=[{"id": "x"}])], T + 412), [])
 check("done when it is", r.sync([sess("a", state="jump", ts=T + 410, prompt=T + 400)], T + 450), [("a", "done, 10s")])
 r.sync([sess("a", state="working", ts=T + 460, prompt=T + 400, phase="compacting")], T + 460)
 check("compacting afterwards is not a new turn",
       (r.sync([sess("a", state="jump", ts=T + 470, prompt=T + 400)], T + 470), r.unseen("a")), ([], True))
+r.sync([sess("a", state="working", ts=T + 480, prompt=T + 480)], T + 480)
+check("a dev server left running does not hold it back",
+      r.sync([sess("a", state="jump", ts=T + 484, prompt=T + 480, background=1)], T + 484), [("a", "done, 4s")])
 
 
 def broke(command, at, tool="Bash"):
@@ -426,13 +429,14 @@ else:
     check("once for now", a.fetched, 1)
     a.acked = True
     c.set_mode("idle")
-    seen = []
+    seen, roam, c.roam = [], c.roam, "off"      # a stroll of his own choosing would move home
     for i in range(40 * 30):
         now += 1 / 30
         if c.mode == "idle" and c.x != c.home_x and i % 30 == 0:
             c.start_patrol(now, 2)
         c.update(1 / 30, now)
         seen.append(c.x)
+    c.roam = roam
     ok("then home, on foot too", abs(c.x - c.home_x) <= 160
        and max(abs(p - q) for p, q in zip(seen, seen[1:])) < 8, (c.x, max(abs(p - q) for p, q in zip(seen, seen[1:]))))
 

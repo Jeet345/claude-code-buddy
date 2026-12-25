@@ -301,14 +301,23 @@ async function syncAgents($: $T) {
 async function syncSession($: $T) {
   const sid = await $.session.id().catch(() => S.sid)
   if (!sid || sid === S.sid) return
+  await changeSession($, sid, await $.session.cwd().catch(() => ''))
+}
+
+/** End the old session's file and start the new one with nothing of the old:
+ * not its name, its topic, its last step or how its last turn ended. */
+async function changeSession($: $T, sid: string, cwd: string) {
   if (S.sid) {
     S.state = 'ended'
     await write($)
   }
   S.sid = sid
-  S.cwd = (await $.session.cwd().catch(() => '')) || S.cwd
+  S.cwd = cwd || S.cwd
   S.started = S.ts = await now($)
+  S.promptTs = 0
   S.state = 'idle'
+  S.tool = S.phase = S.ended = S.failure = ''
+  S.input = {}
   S.agents.clear()
   S.running.clear()
   S.turns = S.cost = S.tasks = 0
@@ -416,14 +425,7 @@ export const register: Register = on => {
       await write($)
       return next(e)
     }
-    if (S.sid && S.sid !== e.session_id) {
-      S.state = 'ended'
-      await write($)
-      S.agents.clear()
-      S.turns = 0
-      S.cost = 0
-    }
-    S.sid = e.session_id
+    if (S.sid !== e.session_id) await changeSession($, e.session_id, e.cwd)
     S.transcript = e.transcript_path
     S.cwd = e.cwd || S.cwd
     S.mode = e.permission_mode ?? S.mode
@@ -512,7 +514,7 @@ export const register: Register = on => {
 
   on('session.compact', async ($, e, next) => {
     if (e.agentId || e.trigger === 'precompute') return next(e)
-    const was = { state: S.state, phase: S.phase }
+    const was = { state: S.state, phase: S.phase, ts: S.ts }
     S.state = 'working'
     S.phase = 'compacting'
     await stamp($, 'PreCompact')
@@ -520,9 +522,14 @@ export const register: Register = on => {
     try {
       return await next(e)
     } finally {
-      S.state = was.state
-      S.phase = was.phase
-      await stamp($, 'PostCompact')
+      if (S.phase === 'compacting') {          // unless something newer has its own say
+        S.state = was.state
+        S.phase = was.phase
+        await stamp($, 'PostCompact')
+        // Tidying up is not a turn: a finished one keeps the time it finished,
+        // or he would celebrate it all over again.
+        if (was.state !== 'working') S.ts = was.ts
+      }
       await write($)
     }
   }).catch(($, e, next) => next(e))

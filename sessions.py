@@ -350,6 +350,7 @@ class SessionStore:
         self._monitor = None
         self._pending = 0
         self._last_reap = time.time()
+        self._clock_gap = time.time() - time.monotonic()
         self._grace_until = 0.0    # after a suspend, how long nobody is presumed dead
         self.reload()
 
@@ -395,7 +396,19 @@ class SessionStore:
         self.reload(True)
         return True
 
+    def notice_sleep(self):
+        """Has the machine been asleep since we last asked? Every heartbeat is
+        old then and nobody is dead. The monotonic clock stops in a suspend and
+        the wall clock does not, so whoever looks first can tell: the next frame
+        and a neighbour's beat both come before the reaper's own tick."""
+        now = time.time()
+        gap = now - time.monotonic()
+        if gap - self._clock_gap > REAP_SECS * 4:
+            self._grace_until = now + WAKE_GRACE
+        self._clock_gap = gap
+
     def reload(self, notify=False):
+        self.notice_sleep()
         now = time.time()
         found = {}
         try:

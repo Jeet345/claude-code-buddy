@@ -302,5 +302,6 @@ class Pointer:
         return sub
 
     def dress(self, name):
+        self.creature.last_activity = time.time()
         self.creature.set_mode("working")
         self.creature.set_costume(name)

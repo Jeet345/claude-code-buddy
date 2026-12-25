@@ -45,7 +45,7 @@ COLOURS = [
 NAME_MAX = 20           # chars of a project name on a tag
 FAILED_WORDS = {"test": "tests failed", "build": "build failed", "pack": "install failed"}
 FRESH = 15.0            # secs: a failure or an ending older than this is not news
-BACKGROUND_MOST = 600.0  # secs after a turn that background work still holds back "done"
+BACKGROUND_MOST = 600.0  # secs after a turn that an agent still at work holds back "done"
 LIMIT_MARKS = (95, 80)  # percent of a limit at which he says so
 LIMIT_NAMES = {"five_hour": "5-hour limit", "seven_day": "weekly limit", "spend_limit": "spend limit"}
 REMEMBER = 60           # projects whose colour is kept for next time
@@ -237,7 +237,8 @@ class Roster:
                 out.append(words)
         if e.busy and s.state == "jump":
             # An agent still running means the answer so far, not the end of it.
-            if not (s.background > 0 and now - s.ts < BACKGROUND_MOST):
+            # A shell does not: a dev server never ends, and nothing says so when one does.
+            if not (s.agents and now - s.ts < BACKGROUND_MOST):
                 e.busy, e.unseen = False, s.ts or now
                 out.append(f"done, {ago(s.task_secs)}")
         elif e.busy and s.state in ("idle", "error"):

@@ -137,6 +137,7 @@ DEFAULT_SCALE = 4
 LISTEN_AFTER = 20.0   # secs of waiting on you before the headphones go on
 WINCE_SECS = 1.8      # how long a failed step shows on his face
 TAG_SPACE = 12        # px of the window under the floor, for the name at his feet
+DRESS_SECS = 30.0     # how long an outfit from the menu stays on
 CALL_SECS = 2.5       # how long a small one waves when it has something to say
 BOARD_SECS = 12.0     # and the list of them, which takes longer to read
 FETCH_AFTER = 120.0   # secs a prompt waits before he walks over about it
@@ -523,6 +524,8 @@ class Deck(Pointer, Readout, Crowd, Gtk.Window):
             if key != self._celebrated and now - s.ts < 15:
                 self._celebrated = key
                 self.creature.set_mode("jump", duration=s.task_secs)
+            elif self.creature.mode == "working" and not self._idling:
+                self.creature.set_mode("idle")     # the work he was showing is over
         elif s.state == "working":
             was = self.creature.mode
             self.creature.set_mode("working")
@@ -926,6 +929,8 @@ class Deck(Pointer, Readout, Crowd, Gtk.Window):
         hears of it, and a build over 45s used to raise "the session stopped
         answering". It is read here instead, off the sessions already loaded.
         """
+        if self.store:
+            self.store.notice_sleep()
         s = self.store.featured(now) if self.store else None
         c = self.creature
         # The turn is over but a build, a server or an agent runs on: after the
@@ -939,6 +944,9 @@ class Deck(Pointer, Readout, Crowd, Gtk.Window):
             self._idling = False
             if c.mode == "working" and (s is None or s.state != "working"):
                 c.set_mode("idle")
+        elif (c.mode == "working" and not waiting and (s is None or s.state != "working")
+              and now - c.last_activity > DRESS_SECS):
+            c.set_mode("idle")          # dressed up from the menu: nobody has gone silent
         if s is not None and (s.state == "working" or waiting):
             grace = getattr(self.store, "_grace_until", 0.0)
             beat = now if now < grace else min(s.heartbeat, now)
