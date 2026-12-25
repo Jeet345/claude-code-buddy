@@ -16,7 +16,7 @@
 
 import type { EngineInterface, Register } from 'claude-code'
 
-import { fields, guardHit, short, target, topic } from './rules'
+import { endsOf, fields, guardHit, jobOf, short, target, topic } from './rules'
 import type { Fields, Json } from './rules'
 
 type $T = EngineInterface
@@ -40,6 +40,7 @@ const WAITS: Record<string, [string, string]> = {
 
 // ------------------------------------------------------------------ the state
 type Call = { tool: string; input: Fields }
+type Job = { id: string; tool: string; command: string; description: string; since: number; most: number }
 type Agent = { id: string; type: string; description: string; since: number; tool: string }
 
 const S = {
@@ -65,6 +66,9 @@ const S = {
   turns: 0,
   running: new Map<string, Call>(),    // main-loop calls in flight, oldest first
   agents: new Map<string, Agent>(),
+  jobs: new Map<string, Job>(),        // commands, monitors and workflows left running
+  ended_jobs: [] as (Job & { status: string; at: number })[],   // the last few that ended
+  auto: false,                         // this turn began by itself, not with something you wrote
   // The last step that ended well: he is proud of passing tests, and a failure
   // already has its own alert.
   last: null as { tool: string; input: Fields; ok: true; at: number } | null,
@@ -84,6 +88,7 @@ let root = ''           // ~/.deck-guy
 let buddyDir = ''       // the folder holding guy.py, '' when not found
 let guard = false
 let reachable = false   // did the daemon answer the last time we asked?
+let waking: '' | 'job' | 'timer' = ''   // what the coming turn was started by, when not by you
 let waitingAlert = false // is the alert showing one that session.state raised?
 
 const now = async ($: $T) => (await $.clock.now()) / 1000
@@ -140,8 +145,10 @@ async function writeOnce($: $T) {
     failed: S.failed,
     ended: S.ended,
     failure: S.failure,
-    // A background shell ends without an event, so only agents are counted here.
-    background: Math.max(S.tasks, S.agents.size),
+    background: Math.max(S.tasks, S.agents.size + S.jobs.size),
+    jobs: [...S.jobs.values()],
+    ended_jobs: S.ended_jobs,
+    auto: S.auto,
     limit: S.limit,
     limits: S.limits,
     metrics: {
@@ -320,6 +327,8 @@ async function changeSession($: $T, sid: string, cwd: string) {
   S.input = {}
   S.agents.clear()
   S.running.clear()
+  S.jobs.clear()
+  S.ended_jobs = []
   S.turns = S.cost = S.tasks = 0
   S.last = S.failed = null
   S.topic = ''
@@ -354,6 +363,20 @@ async function giveName($: $T, name: string) {
   $.clock.after(TAG_AFTER_MS, () => { void showTag($) })
 }
 
+const ENDS_KEPT = 5
+async function endJob($: $T, id: string, status: string) {
+  const job = S.jobs.get(id)
+  if (!job) return
+  S.jobs.delete(id)
+  S.ended_jobs = [...S.ended_jobs, { ...job, status, at: await now($) }].slice(-ENDS_KEPT)
+}
+
+/** A monitor is over at its deadline, whether or not anything says so. */
+async function syncJobs($: $T) {
+  const t = await now($)
+  for (const j of [...S.jobs.values()]) if (j.most > 0 && t > j.since + j.most + 30) S.jobs.delete(j.id)
+}
+
 /** Is there a window to go and look at? A `claude -p` some script or tool runs
  * in the background is nobody's session to track, and gets no creature. */
 let seen = true
@@ -373,6 +396,7 @@ function statusText(): string {
     `daemon:   ${reachable ? 'running' : 'not reachable'}`,
     `guard:    ${guard ? 'on' : 'off'}`,
     `subagents: ${S.agents.size}`,
+    `background: ${S.jobs.size}`,
   ]
   return lines.join('\n')
 }
@@ -404,6 +428,7 @@ export const register: Register = on => {
       if (!seen) await syncSeen($, e.isInteractive)      // an app may open it later
       await syncSession($)
       await syncAgents($)
+      await syncJobs($)
       await write($)
       if (e.isInteractive) await showTag($)    // he may have been restarted, or a twin opened
     })
@@ -458,7 +483,9 @@ export const register: Register = on => {
     S.failure = ''
     clearAlert()
     await stamp($, 'UserPromptSubmit')
-    S.promptTs = S.ts
+    S.auto = waking !== ''
+    if (waking !== 'job') S.promptTs = S.ts      // a job's end carries on with what you asked for
+    waking = ''
     await syncBranch($)
     await write($)
     if (shownTag !== undefined) void showTag($)     // the id may have changed under us
@@ -466,7 +493,16 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
-    if (!S.topic && !e.command && !e.isMeta) S.topic = topic(e.text)
+    const own = e.origin.kind === 'task-notification'
+    if (own) {
+      for (const end of endsOf(e.text)) await endJob($, end.id, end.status)
+      await write($)
+    } else if (!S.topic && !e.command && !e.isMeta) {
+      S.topic = topic(e.text)
+    }
+    // Claude answers the end of a job, or a timer, by itself. That is no sign
+    // that you have seen anything.
+    if (!e.turnId) waking = own ? 'job' : e.origin.kind === 'scheduled-trigger' ? 'timer' : ''
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -591,6 +627,10 @@ export const register: Register = on => {
         S.failed = { tool: e.tool, input, at: await now($) }
       } else if (r.deny === undefined && !r.isError) {
         S.last = { tool: e.tool, input, ok: true, at: await now($) }
+        const job = jobOf(e.tool, argsOf(e), r.result)
+        if (job) S.jobs.set(job.id, { ...job, since: await now($) })
+        const stopped = e.tool === 'TaskStop' ? (argsOf(e) as Json) : {}
+        await endJob($, String(stopped.task_id ?? stopped.shell_id ?? ''), 'killed')
       }
       return r
     } finally {

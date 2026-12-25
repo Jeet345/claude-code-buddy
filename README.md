@@ -189,6 +189,12 @@ are counted on their names, `web-app +2`. So: one creature with a
 project name per session you have open. A `claude -p` run by a script has no window to go
 back to and gets none.
 
+**Background jobs** (mod only): a command, monitor or workflow Claude leaves running is counted
+on the name, `web-app ⚙1`, and named in the list and the details. When Claude's turn ends he
+says `web-app: done, 4m, 1 in background` and waits with a hot drink instead of jumping, for
+ten minutes at most, since a dev server never ends. He says when a job ends: `web-app: npm run build finished, 4m`. Claude then takes a turn by itself;
+that does not count as you having looked, so the `✓` stays.
+
 That script is safe to re-run and does five things:
 
 1. checks the dependencies — the exact cairo call that fails without the bridge, then an

@@ -15,6 +15,7 @@ happens here, where changing it does not cost a tool call.
 """
 
 import json
+import re
 import os
 import time
 from datetime import datetime
@@ -61,6 +62,17 @@ def _head(text):
     for cut in ("\n", "|", "&&", ";"):
         text = text.split(cut, 1)[0]
     return text.strip()
+
+
+_SETUP = re.compile(r"(cd|export|source|set|sleep|echo|mkdir|\.)\s|\w+=\S*$")
+
+
+def job_name(job):
+    """`npm run build`: the part of a background command worth a name."""
+    command = _text(job.get("command"))
+    parts = [p.strip() for p in re.split(r"&&|\|\||[;\n|]", command) if p.strip()]
+    said = next((p for p in parts if not _SETUP.match(p)), parts[0] if parts else "")
+    return elide(said or _text(job.get("description")) or "background job", 28)
 
 
 def _host(url):
@@ -168,6 +180,11 @@ class Session:
         self.ended = _text(d.get("ended"))
         self.failure = _text(d.get("failure"))
         self.background = int(_num(d.get("background")))
+        # Commands left running, the last few that ended, and whether the turn
+        # began by itself: Claude answers the end of a job without being asked.
+        self.jobs = [j for j in _list(d.get("jobs")) if isinstance(j, dict)]
+        self.ended_jobs = [j for j in _list(d.get("ended_jobs")) if isinstance(j, dict)]
+        self.auto = d.get("auto") is True
         self.limit = _num(d.get("limit"))
         # Each rate-limit window on its own, when it starts over, and what tells
         # this session from its neighbours: the name you gave it, its branch,
@@ -469,7 +486,7 @@ class SessionStore:
                     round(getattr(s.metrics, "cost", 0.0), 4),
                     len(s.agents), s.phase,
                     s.background, (s.last or {}).get("at"), (s.failed or {}).get("at"), s.permission_mode,
-                    s.given, s.topic, s.branch)
+                    s.given, s.topic, s.branch, len(s.jobs), len(s.ended_jobs) and s.ended_jobs[-1].get("at"))
                 for k, s in sessions.items()}
 
     def live(self):

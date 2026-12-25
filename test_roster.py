@@ -124,6 +124,44 @@ check("a dev server left running does not hold it back",
       r.sync([sess("a", state="jump", ts=T + 484, prompt=T + 480, background=1)], T + 484), [("a", "done, 4s")])
 
 
+# ------------------------------------------------------------- background jobs
+def job(command, since, **kw):
+    return dict(dict(id="j", tool="Bash", command=command, since=since), **kw)
+
+
+r = R.Roster()
+build = job("cd /x && npm run build | tee log", T + 2)
+r.sync([sess("a", state="working", ts=T + 1, prompt=T + 1)], T + 1)
+check("a job left running is mentioned", r.sync([sess("a", state="jump", ts=T + 9, prompt=T + 1, background=1,
+                                                      jobs=[build])], T + 9), [("a", "done, 8s, 1 in background")])
+over = [dict(build, status="completed", at=T + 242)]
+check("it ends: its name and how long", r.sync([sess("a", state="jump", ts=T + 9, prompt=T + 1, ended_jobs=over)], T + 242),
+      [("a", "npm run build finished, 4m")])
+auto = dict(prompt=T + 1, ended_jobs=over, auto=True)
+r.sync([sess("a", state="working", ts=T + 243, **auto)], T + 243)
+ok("Claude answering it by itself is not you looking", r.unseen("a"))
+check("nor a second finish", r.sync([sess("a", state="jump", ts=T + 245, **auto)], T + 245), [])
+ok("the mark stays", r.unseen("a"))
+r.seen("a")
+r.sync([sess("a", state="working", ts=T + 700, **auto)], T + 700)
+check("but after you have looked, more is news", r.sync([sess("a", state="jump", ts=T + 701, **auto)], T + 701),
+      [("a", "done, 11m")])
+r.sync([sess("a", state="working", ts=T + 710, prompt=T + 710)], T + 710)
+ok("and your own prompt clears it", not r.unseen("a"))
+bad = [dict(build, status="failed", at=T + 720), dict(build, status="killed", at=T + 721)]
+check("a failed one says so, one you stopped does not", r.sync([sess("a", state="working", ts=T + 710, prompt=T + 710,
+                                                                    ended_jobs=bad)], T + 721), [("a", "npm run build failed, 11m")])
+for command, want in (("npm run dev", "npm run dev"), ("cd a; FOO=1 make -j4", "FOO=1 make -j4"), ("sleep 5", "sleep 5"),
+                      ("export A=1\npython3 x.py > log 2>&1", "python3 x.py > log 2>&1"), ("", "background job")):
+    check(f"job name {command!r}", S.job_name({"command": command}), want)
+check("a monitor goes by its description", S.job_name({"description": "watch CI"}), "watch CI")
+check("rubbish jobs", S.Session({"jobs": [1, "x", {"id": "k"}], "ended_jobs": "no"}).jobs, [{"id": "k"}])
+r.sync([sess("a", ended_jobs=[{"at": "x"}, {"at": T + 800, "status": ["no"] and "odd"}])], T + 800)
+
+r = R.Roster()
+r.sync([sess("a")], T)
+
+
 def broke(command, at, tool="Bash"):
     return dict(failed={"tool": tool, "input": {"command": command}, "at": at}, state="working")
 
@@ -399,6 +437,36 @@ else:
         if k in d.alerts.live:
             d.alerts.live[k].acked = was
     d._pin = None
+
+    # background jobs: counted on the name, waited for, named in the list and the details
+    keep = {f: f.read_text() for f in S.SESSIONS_DIR.glob("*.json")}
+    for f in keep:
+        f.unlink()
+    now = time.time()
+    jobs = [job("npm run build", now - 200)]
+    c._enter("idle")                       # he had dozed off by now
+    write("j", "shop", state="working", tool="Bash", prompt_ts=now - 210)
+    look()
+    write("j", "shop", state="jump", prompt_ts=now - 210, background=1, jobs=jobs)
+    look(6)
+    check("he waits with his mug, and does not jump", (c.mode, c.costume), ("working", "wait"))
+    check("counted on the name", d._tags["j"].name, "shop ⚙1")
+    check("in the list, by name and time", d.board_rows(time.time())[0][0][4][:2], ("background: npm run build", "3m"))
+    d._pin = None
+    d.look_at("j")
+    look()
+    ok("and in the details", any(row[:1] == ("background",) and "npm run build" in row[1] for row in d.panel.rows
+                                 if isinstance(row, tuple)), d.panel.rows)
+    d._pin = None
+    write("j", "shop", state="jump", ts=now - 700, prompt_ts=now - 710, background=1, jobs=jobs * 6)
+    look()
+    ok("a server that never ends is not waited for", c.costume != "wait" or c.mode != "working", (c.mode, c.costume))
+    check("but still counted", d._tags["j"].name, "shop ⚙6")
+    ok("and listed", d.board_rows(time.time())[0][0][4][0].endswith("6 in background"), d.board_rows(time.time())[0])
+    (S.SESSIONS_DIR / "j.json").unlink()
+    for f, body in keep.items():
+        f.write_text(body)
+    look()
 
     # nobody answers: he comes to the middle, waves, and goes home on foot after
     c.x = c.home_x = 200.0

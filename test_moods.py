@@ -69,7 +69,7 @@ ROWS = [
     ("thinking", 2, "test", "thinking", dict(phase="thinking")),
     ("working", 2, "test", None, {}),
     ("waiting", 1, "wait", "content", dict(state="jump", background=1, ts=NOW - 30)),
-    ("done", 1, None, None, dict(state="jump", background=1)),              # the jump first
+    ("waiting", 1, "wait", "content", dict(state="jump", background=1)),    # at once: it is not over
     ("done", 1, None, None, dict(state="jump", background=1, ts=NOW - 9999)),  # and not for ever
     ("done", 1, None, None, dict(state="jump", limit=99)),
     ("low", 0, None, "tired", dict(state="idle", limit=95)),

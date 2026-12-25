@@ -27,7 +27,6 @@ TOOL = "<tool>"             # outfit: whatever the running tool wears
 # label     fixed words for the bubble, or None for "Tool target"
 Mood = namedtuple("Mood", "name priority posture outfit face label why")
 
-WAIT_AFTER = 4.0            # secs after a finished turn before the mug comes out
 WAIT_MOST = 600.0           # a dev server runs for ever; he does not wait for ever
 LIMIT_LOW = 90.0            # percent of a rate-limit window that counts as nearly out
 
@@ -66,7 +65,7 @@ def _planning(s, now):
 
 def _waiting(s, now):
     return (s.background > 0 and s.state in ("jump", "idle")
-            and WAIT_AFTER < now - s.ts < WAIT_MOST)
+            and now - s.ts < WAIT_MOST)
 
 
 # Order is meaning: what only you can end, then what went wrong, then what is

@@ -521,7 +521,9 @@ class Deck(Pointer, Readout, Crowd, Gtk.Window):
             # 15s as a heartbeat and the state stays "jump" until the next
             # prompt, so reacting to the state alone celebrated on every beat.
             key = (s.id, s.ts)
-            if key != self._celebrated and now - s.ts < 15:
+            if s.mood.name == "waiting":
+                self.creature.set_mode("idle")     # not over yet: see hear_heartbeat
+            elif key != self._celebrated and now - s.ts < 15:
                 self._celebrated = key
                 self.creature.set_mode("jump", duration=s.task_secs)
             elif self.creature.mode == "working" and not self._idling:

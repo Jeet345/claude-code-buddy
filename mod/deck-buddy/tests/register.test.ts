@@ -197,6 +197,38 @@ test('what tells it from its neighbour: branch, topic, and the name you give it'
   expect(of().given).toBe('')
 })
 
+const notice = (id: string, status: string) =>
+  `<task-notification>\n<task-id>${id}</task-id>\n<status>${status}</status>\n<summary>x</summary>\n</task-notification>`
+
+test('background jobs: there from the call, gone at the notice, and nobody has looked', async ($, on) => {
+  const w = world(on)
+  const of = () => w.doc() as any
+  let next = 'j1'
+  on('tool.call', (_, e: any) => ({ result: e.tool === 'Bash' ? { stdout: '', backgroundTaskId: next } : {} }) as any)
+  on('prompt.submit', (_: unknown, e: any) => ({ text: e.text }))
+  on('turn.start', (_: unknown, e: any) => ({ turnId: e.turnId }) as any)
+  await start($)
+  const run = async (origin: string, text: string) => {
+    await $.prompt.submit({ text, wait: false, origin: { kind: origin } } as any)
+    await $.turn.start({ text, turnId: 't' } as any)
+  }
+  await w.clock.advance(5_000)
+  await run('composer', 'Build the web shop')
+  const asked = of().prompt_ts
+  await $.tool.call({ tool: 'Bash', command: 'npm run build', run_in_background: true } as any)
+  expect([of().background, of().jobs[0].command, of().auto]).toEqual([1, 'npm run build', false])
+  next = 'j2'
+  await $.tool.call({ tool: 'Bash', command: 'npm run dev', run_in_background: true } as any)
+  await $.tool.call({ tool: 'TaskStop', task_id: 'j2' } as any)
+  expect(of().jobs.map((j: any) => j.id)).toEqual(['j1'])
+  await w.clock.advance(5_000)
+  await run('task-notification', notice('j1', 'failed'))
+  expect([of().background, of().auto, of().prompt_ts]).toEqual([0, true, asked])
+  expect(of().ended_jobs.map((j: any) => [j.id, j.status])).toEqual([['j2', 'killed'], ['j1', 'failed']])
+  await run('composer', 'thanks')
+  expect(of().auto).toBe(false)
+})
+
 test('changing session leaves nobody behind', async ($, on) => {
   const w = world(on)
   const of = (sid: string) => JSON.parse(w.files.get(`/home/t/.deck-guy/sessions/${sid}.json`) ?? '{}')

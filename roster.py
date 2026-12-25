@@ -26,6 +26,7 @@ import time
 from collections import namedtuple
 
 import moods
+from sessions import job_name
 
 Colour = namedtuple("Colour", "word dot rgb")
 
@@ -121,7 +122,8 @@ def limits(sessions, now):
 
 
 class Entry:
-    KEPT = ("project", "number", "colour", "busy", "unseen", "prompt_ts", "failed_at", "shared")
+    KEPT = ("project", "number", "colour", "busy", "unseen", "prompt_ts", "failed_at", "job_at",
+            "shared")
     __slots__ = KEPT + ("given", "topic", "branch")
 
     def __init__(self, project="", number=1, colour=0):
@@ -130,6 +132,7 @@ class Entry:
         self.unseen = 0.0              # when the turn you have not looked at ended
         self.prompt_ts = 0.0
         self.failed_at = 0.0
+        self.job_at = 0.0
         self.shared = False            # has had a neighbour in its folder: keep the long name
         self.given = self.topic = self.branch = ""      # the session file says, every time
 
@@ -141,7 +144,7 @@ class Entry:
         e = cls(str(d["project"]), int(d["number"]), int(d["colour"]) % len(COLOURS))
         e.busy = d.get("busy") is True
         e.shared = d.get("shared") is True
-        for k in ("unseen", "prompt_ts", "failed_at"):
+        for k in ("unseen", "prompt_ts", "failed_at", "job_at"):
             setattr(e, k, float(d.get(k) or 0.0))
         return e
 
@@ -226,9 +229,20 @@ class Roster:
         out = []
         if s.prompt_ts != e.prompt_ts:         # you wrote in it: you are there
             e.prompt_ts = s.prompt_ts
-            e.busy, e.unseen = True, 0.0
+            e.busy = True
+            e.unseen = e.unseen if s.auto else 0.0
         if s.state == "working" and s.phase != "compacting":   # tidying up is not a turn
-            e.busy, e.unseen = True, 0.0
+            e.busy = True
+            e.unseen = e.unseen if s.auto else 0.0             # it woke by itself: you did not
+        for job in s.ended_jobs:
+            at = job.get("at")
+            if not isinstance(at, (int, float)) or at <= e.job_at:
+                continue
+            e.job_at = at
+            how = {"completed": "finished", "failed": "failed"}.get(job.get("status"))
+            since = job.get("since")
+            if how and now - at < FRESH and isinstance(since, (int, float)):
+                out.append(f"{job_name(job)} {how}, {ago(at - since)}")
         at = (s.failed or {}).get("at")
         if isinstance(at, (int, float)) and at != e.failed_at:
             e.failed_at = at
@@ -237,10 +251,13 @@ class Roster:
                 out.append(words)
         if e.busy and s.state == "jump":
             # An agent still running means the answer so far, not the end of it.
-            # A shell does not: a dev server never ends, and nothing says so when one does.
+            # A shell does not: a dev server never ends. It is only mentioned.
             if not (s.agents and now - s.ts < BACKGROUND_MOST):
+                told = s.auto and e.unseen     # you have yet to see the last one
                 e.busy, e.unseen = False, s.ts or now
-                out.append(f"done, {ago(s.task_secs)}")
+                if not told:
+                    left = f", {len(s.jobs)} in background" if s.jobs else ""
+                    out.append(f"done, {ago(s.task_secs)}{left}")
         elif e.busy and s.state in ("idle", "error"):
             e.busy = False                     # you stopped it, or an alert says why
         return out

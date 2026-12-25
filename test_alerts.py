@@ -162,11 +162,14 @@ check("Esc behind a big tool_input is still not a failure", esc_big.get("alert")
 check("...and still reads as ordinary work", esc_big.get("state"), "working")
 
 # The hook runs on every tool call, so it is allowed to be dumb but not slow.
-t0 = time.time()
-for _ in range(20):
+# The middle one of many, since the other suites run at the same time.
+took = []
+for _ in range(21):
+    t0 = time.perf_counter()
     fire(dict(BASE, hook_event_name="PreToolUse", tool_name="Read",
               tool_input={"file_path": f"{CWD}/a.py"}))
-per_call = (time.time() - t0) / 20 * 1000
+    took.append(time.perf_counter() - t0)
+per_call = sorted(took)[10] * 1000
 print(f"hook cost      {per_call:.1f}ms per tool call (budget 25)")
 ok(f"the hook is still fast ({per_call:.1f}ms per call)", per_call < 25)
 

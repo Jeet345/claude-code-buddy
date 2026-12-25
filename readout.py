@@ -11,11 +11,12 @@ import roam
 import roster
 import vector
 from bubble import HIGH, WARN, Meter, bar_colour
-from sessions import clock, elide
+from sessions import clock, elide, job_name
 
 BUBBLE_GAP = 10       # px between the top of his head and the bubble's tail
 BUBBLE_LINGER = 2.5   # secs the last step stays readable after it ends
 ALL = "*"             # pinned: not one session's details but the list of them
+JOBS_SHOWN = 4        # background jobs listed in the details
 NEWS_SECS = 5.0       # how long one piece of news stays up
 NEWS_LATE = 60.0      # secs after which it is not worth saying any more
 BUBBLE_FADE = 0.6     # secs it takes to fade out after that
@@ -98,6 +99,12 @@ class Readout:
                 first = s.agents[0]
                 what = first.get("description") or first.get("type") or "subagent"
                 rows.append(("subagents", elide(f"{len(s.agents)} · {what}", 40)))
+            for job in s.jobs[:JOBS_SHOWN]:
+                since = job.get("since")
+                took = clock(now - since) if isinstance(since, (int, float)) else ""
+                rows.append(("background", f"{job_name(job)}  {took}".strip()))
+            if len(s.jobs) > JOBS_SHOWN:
+                rows.append(("", f"and {len(s.jobs) - JOBS_SHOWN} more"))
             if len(self.store.sessions) > 1:
                 rows.append(("sessions", f"{len(self.store.sessions)} live"))
             mine = self.alerts.of(s.id) if s is featured else self._own_alert(s)
@@ -133,12 +140,17 @@ class Readout:
                 doing, since = s.label or "working", s.prompt_ts
             elif s.mood.name == "waiting":
                 doing = s.mood.label
+                if s.jobs:
+                    doing, since = "background: " + job_name(s.jobs[0]), s.jobs[0].get("since")
+                    since = since if isinstance(since, (int, float)) else s.ts
             else:
                 doing = "done, not seen" if mark else "idle"
+                if s.jobs:
+                    doing += f", {len(s.jobs)} in background"
             m = s.metrics
             known = m is not None and m.ok
             rows.append((s.id, colour.rgb, self.roster.name(s.id), mark,
-                         (elide(doing, 34), roster.ago(now - since),
+                         (elide(doing, 40), roster.ago(now - since),
                           f"{m.fill * 100:.0f}%" if known and m.context else "-",
                           prices.money(m.cost) if known else "-")))
         lims = roster.limits(self.store.sessions.values(), now)
