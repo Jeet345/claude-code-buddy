@@ -13,9 +13,12 @@ function world(on: any, buddy: (path: string, body: any) => unknown = () => null
   mock.store(on)
   const clock = mock.clock(on)
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
-  const engine = { sid: 's1', agents: [] as any[], surfaces: [] as string[] }
+  const engine = { branch: 'main' as string | null, asked: [] as { role: 'user'; text: string; toolUses: [] }[], sid: 's1', agents: [] as any[], surfaces: [] as string[] }
   on('session.id', () => ({ value: engine.sid }))
   on('session.surfaces', () => ({ value: engine.surfaces as any }))
+  on('session.messages', () => ({ value: engine.asked }))
+  on('vcs.detect', () => (engine.branch === null ? null : {
+    vcs: 'git', root: '/w', mainRoot: null, revision: null, branch: engine.branch, defaultBranch: null, remote: null }))
   on('agent.list', () => ({ value: engine.agents }))
   on('command.register', () => ({ value: { command: 'buddy' } }))
   on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '' } }))
@@ -171,6 +174,27 @@ test('helpers are the ones the engine says are at work, even when an end goes un
   w.engine.agents = [agent('a1', 'completed'), agent('a2', 'completed')]
   await w.clock.advance(15_000)
   await until(() => of().length === 0)
+})
+
+test('what tells it from its neighbour: branch, topic, and the name you give it', async ($, on) => {
+  const w = world(on)
+  const of = () => w.doc() as any
+  w.engine.asked = [{ role: 'user', text: 'ok do it', toolUses: [] }, { role: 'user', text: 'Please fix the login bug', toolUses: [] }]
+  await start($)
+  expect([of().branch, of().topic, of().given]).toEqual(['main', 'fix login bug', ''])
+  await $.command.run({ command: 'buddy', args: 'name  my   payments ' } as any)
+  expect(of().given).toBe('my payments')
+  w.engine.sid = 's2'
+  await w.clock.advance(15_000)
+  const s2 = () => JSON.parse(w.files.get('/home/t/.deck-guy/sessions/s2.json') ?? '{}')
+  await until(() => s2().state)
+  expect(s2().given).toBe('')                       // the name was that session's
+  w.engine.sid = 's1'
+  await w.clock.advance(15_000)
+  await until(() => of().state === 'idle')
+  expect(of().given).toBe('my payments')
+  await $.command.run({ command: 'buddy', args: 'name' } as any)
+  expect(of().given).toBe('')
 })
 
 test('changing session leaves nobody behind', async ($, on) => {

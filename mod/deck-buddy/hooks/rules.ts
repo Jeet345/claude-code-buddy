@@ -100,3 +100,27 @@ export function guardHit(tool: string, input: unknown): string {
   if (FILE_TOOLS.has(tool) && GUARD_PATH.test(path)) return `editing ${path.split('/').pop()}`
   return ''
 }
+
+// Words that say nothing about what a session is for.
+const FILLER = new Set(('a an and any are as at be but by can could do does everything all for from get give go have hello help hey hi how i '
+  + 'if in into is it its just let lets like make me my need needed needs now of ok okay on one or our please should so some '
+  + 'sure thank thanks that the them then there these they thing things this to up us want was we what when where which why '
+  + 'will with would yes no you your').split(' '))
+
+/** Two or three words for what a prompt is about, or '' when it does not say:
+ * "ok, do all" names nothing. Tells two sessions in one folder apart. */
+export function topic(prompt: string, max = 18): string {
+  const line = prompt.trim().split('\n')[0] ?? ''
+  if (/^[/<!#]/.test(line)) return ''
+  const words = line.slice(0, 300).replace(/https?:\S+|\S*\/\S*/g, ' ')
+    .match(/[\p{L}\p{N}][\p{L}\p{N}_.'-]*/gu) ?? []
+  const said = words.map(w => w.replace(/[.'-]+$/, '')).filter(w => w.length > 1 && !FILLER.has(w.toLowerCase()))
+  if (said.length < 2) return ''
+  let out = ''
+  for (const w of said.slice(0, 3)) {
+    const next = out ? `${out} ${w}` : w
+    if (next.length > max) break
+    out = next
+  }
+  return out.toLowerCase()
+}

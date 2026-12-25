@@ -314,7 +314,7 @@ if guy.Gdk.Display.get_default():
         ok("no ball until you ask for one", d.ball is None)
         d.set_ball(True)
         ball = d.ball
-        ok("Toys -> Ball drops one in from the top", ball and ball.y < d.win_h / 4)
+        ok("Play -> Ball drops one in from the top", ball and ball.y < d.win_h / 4)
         world = d._ball_world()
         for _ in range(60 * 12):
             ball.step(world, 1 / 60)

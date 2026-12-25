@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { guardHit } from '../hooks/rules'
+import { guardHit, topic } from '../hooks/rules'
 
 const pad = `echo ${'a'.repeat(400)}`
 const bash = (command: string) => guardHit('Bash', { command })
@@ -35,4 +35,15 @@ describe('guard', () => {
     expect(guardHit('Write', { file_path: `/${'d'.repeat(400)}/.ssh/config` })).toBe('editing config')
     expect(guardHit('Edit', { file_path: '/a/env.py' })).toBe('')
   })
+})
+
+test('topic: what a prompt is about, or nothing', () => {
+  const said: [string, string][] = [
+    ['Please fix the login bug', 'fix login bug'],
+    ['ok, do all', ''], ['yes', ''], ['/buddy name x', ''], ['<pasted_content>', ''], ['', ''],
+    ['Refactor src/auth/session.ts so tokens expire', 'refactor tokens'],
+    ['Investigate intermittently failing integration tests', 'investigate'],
+    ['कृपया लॉगिन ठीक करें', topic('कृपया लॉगिन ठीक करें')],
+  ]
+  for (const [prompt, want] of said) expect([prompt, topic(prompt)]).toEqual([prompt, want])
 })

@@ -16,6 +16,14 @@ from sprites import COSTUMES
 from creature import EDGE_MARGIN, GROUND_MARGIN
 
 SIZES = {"Small": 3, "Medium": 4, "Large": 5, "Huge": 6}   # right-click -> Size
+MENU_SESSIONS = 8       # in the right-click menu; the list has them all
+TRICKS = {"peek": "Peek round the edge", "slide": "Slide down the wall", "drop": "Drop from the ceiling"}
+OUTFITS = {
+    "read": "Reading", "write": "Writing", "shell": "Shell", "test": "Running tests",
+    "git": "Git", "pack": "Installing", "build": "Building", "scan": "Searching the web",
+    "magic": "Skill", "plug": "MCP tool", "plan": "Planning", "cook": "Agents at work",
+    "sweep": "Tidying up", "wait": "Waiting",
+}
 ROAM_MODES = {"Off": "off", "Along the bottom": "floor", "Whole border": "border"}
 THROW_MIN = 300      # px/s of pointer speed at release that counts as a throw
 
@@ -40,12 +48,25 @@ class Pointer:
             self._drag = None
             self.creature.return_to_floor()
 
+    def _on_board(self, x, y):
+        """Is the pointer on the list of sessions? Lights up the line it is on."""
+        self._over_board, self.board.over = False, None
+        if not self.board.visible:
+            return False
+        bx, by, bw, bh = self._readout_geometry(self.board)
+        if bx <= x < bx + bw and by <= y < by + bh:
+            self._over_board, self.board.over = True, self.board.row_at(y - by)
+        return self._over_board
+
     def on_press(self, _w, ev):
         if ev.button == 1 and self.ball and self.ball.contains(ev.x, ev.y):
             self._ball_grab = (self.ball.x - ev.x, self.ball.y - ev.y)
             self._throw.clear()
             self._throw.add(time.time(), self.ball.x, self.ball.y)
             self.ball.hold(self.ball.x, self.ball.y)
+            return True
+        if ev.button == 1 and self._on_board(ev.x, ev.y):
+            self._press_btn = "row:" + (self.board.over or "")
             return True
         if ev.button == 1 and self._avatar_at(ev.x, ev.y):
             self._press_btn = "avatar:" + self._avatar_at(ev.x, ev.y)
@@ -97,6 +118,9 @@ class Pointer:
         # Motion only reaches us inside the input shape, so being here at all means
         # the pointer is on him, the readout, or another session's avatar.
         self._pointer = (ev.x, ev.y, time.time())
+        if self._on_board(ev.x, ev.y):
+            self._hover, self._hover_sid = False, None
+            return True
         self._hover_sid = self._avatar_at(ev.x, ev.y)
         on_ball = bool(self.ball and self.ball.contains(ev.x, ev.y))
         self._hover = self._hover_sid is None and not on_ball
@@ -107,6 +131,7 @@ class Pointer:
             self._quiet_hover = False
         self._hover = False
         self._hover_sid = None
+        self._over_board, self.board.over = False, None
         return True
 
     def on_release(self, _w, ev):
@@ -116,6 +141,11 @@ class Pointer:
             self.ball.throw(vx, vy)        # a still pointer lets go of a still ball
             return True
         pressed, self._press_btn = self._press_btn, ""
+        if pressed.startswith("row:"):
+            sid = pressed.split(":", 1)[1]
+            if self._on_board(ev.x, ev.y) and sid and self.board.over == sid:
+                self.look_at(sid)
+            return True
         if pressed.startswith("avatar:"):
             sid = pressed.split(":", 1)[1]
             if self._avatar_at(ev.x, ev.y) == sid and self.store:
@@ -157,6 +187,11 @@ class Pointer:
         self._save_prefs()
         print(f"alert sound {'on' if self.alerts.sound else 'off'}", flush=True)
 
+    def on_toggle_fetch(self, item):
+        self.fetch = item.get_active()
+        self._save_prefs()
+        print(f"fetching {'on' if self.fetch else 'off'}", flush=True)
+
     def on_toggle_toast(self, item):
         self.alerts.toast = item.get_active()
         self._save_prefs()
@@ -181,75 +216,91 @@ class Pointer:
         Gtk.main_quit()
 
     def menu(self, ev):
+        """Right-click. What you came for first, the sessions; then what you set
+        once; then the toys; and Quit on its own at the bottom."""
         m = Gtk.Menu()
-        toggle = Gtk.CheckMenuItem(label="Speech bubble for every step")
-        toggle.set_active(self.show_bubble)
-        toggle.connect("toggled", self.on_toggle_bubble)
-        m.append(toggle)
-        toast = Gtk.CheckMenuItem(label="Desktop notifications")
-        toast.set_active(self.alerts.toast)
-        toast.connect("toggled", self.on_toggle_toast)
-        m.append(toast)
-        sound = Gtk.CheckMenuItem(label="Alert sound")
-        sound.set_active(self.alerts.sound)
-        sound.connect("toggled", self.on_toggle_sound)
-        m.append(sound)
-
-        size_item = Gtk.MenuItem(label="Size")
-        sizes = Gtk.Menu()
-        group = None
-        for label, scale in SIZES.items():
-            item = Gtk.RadioMenuItem.new_with_label_from_widget(group, label)
-            group = item
-            item.set_active(scale == self.sp.scale)
-            item.connect("toggled", lambda it, sc=scale: it.get_active() and self.set_scale(sc))
-            sizes.append(item)
-        size_item.set_submenu(sizes)
-        m.append(size_item)
-        roam_item = Gtk.MenuItem(label="Roam")
-        roams = Gtk.Menu()
-        group = None
-        for label, roam in ROAM_MODES.items():
-            item = Gtk.RadioMenuItem.new_with_label_from_widget(group, label)
-            group = item
-            item.set_active(roam == self.roam)
-            item.connect("toggled", lambda it, r=roam: it.get_active() and self.set_roam(r))
-            roams.append(item)
-        roam_item.set_submenu(roams)
-        m.append(roam_item)
-        toys_item = Gtk.MenuItem(label="Toys")
-        toys = Gtk.Menu()
-        ball = Gtk.CheckMenuItem(label="Ball")
-        ball.set_active(self.ball is not None)
-        ball.connect("toggled", lambda it: (self.set_ball(it.get_active()), self._save_prefs()))
-        toys.append(ball)
-        toys_item.set_submenu(toys)
-        m.append(toys_item)
+        if self._menu_sessions(m):
+            m.append(Gtk.SeparatorMenuItem())
+        self._submenu(m, "Notify me", [
+            self._check("Desktop notifications", self.alerts.toast, self.on_toggle_toast),
+            self._check("Sound", self.alerts.sound, self.on_toggle_sound),
+            self._check("Walk over if I miss a prompt", self.fetch, self.on_toggle_fetch),
+            self._check("Speech bubble for every step", self.show_bubble, self.on_toggle_bubble),
+        ])
+        self._submenu(m, "Size", self._radios(SIZES, self.sp.scale, self.set_scale))
+        self._submenu(m, "Roam", self._radios(ROAM_MODES, self.roam, self.set_roam))
+        play = [
+            self._item("Wave", lambda: self.creature.cue("wave")),
+            self._item("Jump", lambda: self.creature.set_mode("jump", 45)),
+            self._item("Nap", lambda: self.creature.set_mode("sleep")),
+            self._item("Headphones on", lambda: self.put_on_headphones(time.time())),
+            self._item("Go for a stroll", self.go_stroll),
+        ]
+        play += [self._item(TRICKS[action], lambda a=action: self.roam_trick(a))
+                 for action in self.creature.available_tricks()]
+        play += [
+            Gtk.SeparatorMenuItem(),
+            self._check("Ball", self.ball is not None,
+                        lambda it: (self.set_ball(it.get_active()), self._save_prefs())),
+        ]
+        toys = self._submenu(m, "Play", play)
+        self._submenu(toys, "Dress up", [
+            self._item(OUTFITS.get(name, name.capitalize()), lambda n=name: self.dress(n))
+            for name in COSTUMES])
         m.append(Gtk.SeparatorMenuItem())
-
-        items = [
-            ("Wave", lambda *_: self.creature.cue("wave")),
-            ("Jump!", lambda *_: self.creature.set_mode("jump", 45)),
-            ("Nap now", lambda *_: self.creature.set_mode("sleep")),
-            ("Headphones on", lambda *_: self.put_on_headphones(time.time())),
-            ("Go for a stroll", lambda *_: self.go_stroll()),
-        ]
-        labels = {"peek": "Peek at edge", "slide": "Slide down wall", "drop": "Drop from ceiling"}
-        items += [(labels[action], lambda *_args, a=action: self.roam_trick(a))
-                  for action in self.creature.available_tricks()]
-        items += [
-            (f"Costume: {name}", lambda _i, n=name: (
-                self.creature.set_mode("working"), self.creature.set_costume(n)))
-            for name in COSTUMES
-        ]
-        items.append(("Quit", self.on_quit))
-        for label, fn in items:
-            item = Gtk.MenuItem(label=label)
-            item.connect("activate", fn)
-            m.append(item)
+        m.append(self._item("Quit", lambda: self.on_quit(None)))
         m.show_all()
         # popup_at_pointer is 3.22+; the deprecated popup() is what older GTK3 has.
         if hasattr(m, "popup_at_pointer"):
             m.popup_at_pointer(ev)
         else:  # pragma: no cover - GTK < 3.22
             m.popup(None, None, None, None, ev.button, ev.time)
+
+    def _menu_sessions(self, m):
+        """A line per session, in the list's order. Returns how many."""
+        rows = self.board_rows(time.time())[0] if self.store else []
+        for sid, _rgb, name, _mark, (doing, *_figures) in rows[:MENU_SESSIONS]:
+            m.append(self._item(f"{self.roster.colour(sid).dot} {name}: {doing}",
+                                lambda i=sid: self.show_session(i)))
+        if len(rows) > 1:
+            m.append(self._item("Show all sessions", self.show_all_sessions))
+        if any(mark for _sid, _rgb, _name, mark, _texts in rows):
+            m.append(self._item("Mark all as seen", self.see_all))
+        return len(rows)
+
+    @staticmethod
+    def _item(label, fn):
+        item = Gtk.MenuItem(label=label)       # no mnemonics: a name may hold a "_"
+        item.connect("activate", lambda _i: fn())
+        return item
+
+    @staticmethod
+    def _check(label, on, fn):
+        item = Gtk.CheckMenuItem(label=label)
+        item.set_active(on)
+        item.connect("toggled", fn)
+        return item
+
+    @staticmethod
+    def _radios(choices, now, fn):
+        items = []
+        for label, value in choices.items():
+            item = Gtk.RadioMenuItem.new_with_label_from_widget(items[0] if items else None, label)
+            item.set_active(value == now)
+            items.append(item)
+        for item, value in zip(items, choices.values()):      # once all are set, or it fires now
+            item.connect("toggled", lambda it, v=value: it.get_active() and fn(v))
+        return items
+
+    @staticmethod
+    def _submenu(m, label, items):
+        item, sub = Gtk.MenuItem(label=label), Gtk.Menu()
+        for i in items:
+            sub.append(i)
+        item.set_submenu(sub)
+        m.append(item)
+        return sub
+
+    def dress(self, name):
+        self.creature.set_mode("working")
+        self.creature.set_costume(name)

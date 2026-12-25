@@ -671,6 +671,9 @@ class Creature:
     def start_patrol(self, now, secs, direction=None, stroll=False):
         if self.dragging or self.airborne:
             return
+        if not stroll and self.border_s is None and abs(self.x - self.home_x) > PATROL_RANGE:
+            self.walk_to(self.home_x, now)      # he was called away: home first, and on foot
+            return
         self.cancel_roam_action()
         self._target_x = None
         self.mode = "patrol"

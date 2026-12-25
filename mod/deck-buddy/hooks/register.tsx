@@ -16,12 +16,13 @@
 
 import type { EngineInterface, Register } from 'claude-code'
 
-import { fields, guardHit, short, target } from './rules'
+import { fields, guardHit, short, target, topic } from './rules'
 import type { Fields, Json } from './rules'
 
 type $T = EngineInterface
 
-const HEARTBEAT_MS = 15_000
+const BEAT_MS = 5_000               // still here: a killed terminal shows as silence
+const SYNC_BEATS = 3                // every so many beats, check on everything else too
 const TAG_AFTER_MS = 1_500          // from a session's first write to asking his name for it
 const ASK_MS = 2_000                // longest to wait for the daemon to answer
 
@@ -73,6 +74,10 @@ const S = {
   failure: '',                         // the engine's word for why it failed: rate_limit, ...
   tasks: 0,                            // background work as of the last classic Stop
   limit: 0,                            // the fullest rate-limit window, percent
+  limits: [] as { kind: string; used: number; resets: string }[],
+  given: '',                           // the name you gave it: /buddy name payments
+  topic: '',                           // or what it is about, from your first prompt
+  branch: '',
 }
 
 let root = ''           // ~/.deck-guy
@@ -123,6 +128,10 @@ async function writeOnce($: $T) {
     prompt_ts: S.promptTs || S.ts || t,
     session_started: S.started || t,
     heartbeat: t,
+    beat: BEAT_MS / 1000,
+    given: S.given,
+    topic: S.topic,
+    branch: S.branch,
     alert: S.alert,
     alert_msg: S.alertMsg,
     input: S.input,
@@ -134,6 +143,7 @@ async function writeOnce($: $T) {
     // A background shell ends without an event, so only agents are counted here.
     background: Math.max(S.tasks, S.agents.size),
     limit: S.limit,
+    limits: S.limits,
     metrics: {
       model: S.model, effort: S.effort, context: S.context,
       window: S.window, cost: S.cost, turns: S.turns,
@@ -303,7 +313,36 @@ async function syncSession($: $T) {
   S.running.clear()
   S.turns = S.cost = S.tasks = 0
   S.last = S.failed = null
+  S.topic = ''
   clearAlert()
+  await syncLabels($)
+}
+
+/** What tells this session from another in the same folder: the name you gave
+ * it, the branch, and what it is about. */
+async function syncLabels($: $T) {
+  const names = (await $.store.get('names').catch(() => null)) as Record<string, string> | null
+  S.given = names?.[S.sid] ?? ''
+  if (!S.topic) {
+    const all = await $.session.messages().catch(() => [])
+    for (const m of all.slice(0, 40)) if (m.role === 'user' && (S.topic = topic(m.text))) break
+  }
+  await syncBranch($)
+}
+
+async function syncBranch($: $T) {
+  S.branch = short((await $.vcs.detect({ path: S.cwd }).catch(() => null))?.branch, 60)
+}
+
+const NAMES_KEPT = 50
+async function giveName($: $T, name: string) {
+  const names = { ...((await $.store.get('names').catch(() => null)) as Record<string, string> | null) }
+  delete names[S.sid]
+  if (name) names[S.sid] = name
+  await $.store.set('names', Object.fromEntries(Object.entries(names).slice(-NAMES_KEPT)))
+  S.given = name
+  await write($)
+  $.clock.after(TAG_AFTER_MS, () => { void showTag($) })
 }
 
 /** Is there a window to go and look at? A `claude -p` some script or tool runs
@@ -345,18 +384,21 @@ export const register: Register = on => {
 
     await $.command.register({
       name: 'buddy',
-      description: 'claude-buddy: status, guard on|off, start, wave',
-      argumentHint: '[guard on|off | start | wave]',
+      description: 'claude-buddy: status, name this session, guard on|off, start, wave',
+      argumentHint: '[name <what to call it> | guard on|off | start | wave]',
     })
 
     seen = e.isInteractive || e.surface !== null
-    $.clock.every(HEARTBEAT_MS, async () => {
+    let beats = 0
+    $.clock.every(BEAT_MS, async () => {
+      if (++beats % SYNC_BEATS) return write($)
       if (!seen) await syncSeen($, e.isInteractive)      // an app may open it later
       await syncSession($)
       await syncAgents($)
       await write($)
       if (e.isInteractive) await showTag($)    // he may have been restarted, or a twin opened
     })
+    await syncLabels($)
     await syncAgents($)                        // a reload mid-task: they are still out there
     if (e.isInteractive) await ensureDaemon($, 'startup')
     await write($)
@@ -415,10 +457,16 @@ export const register: Register = on => {
     clearAlert()
     await stamp($, 'UserPromptSubmit')
     S.promptTs = S.ts
+    await syncBranch($)
     await write($)
     if (shownTag !== undefined) void showTag($)     // the id may have changed under us
     return next(e)
   })
+
+  on('prompt.submit', async ($, e, next) => {
+    if (!S.topic && !e.command && !e.isMeta) S.topic = topic(e.text)
+    return next(e)
+  }).catch(($, e, next) => next(e))
 
   // The one thing hooks could never say: is he thinking, or talking?
   on('turn.step', async function* ($, e, next) {
@@ -484,6 +532,7 @@ export const register: Register = on => {
     S.window = e.context.window || S.window
     if (e.cost) S.cost = e.cost.usd
     S.limit = Math.max(0, ...e.rateLimits.map(w => w.percentUsed))
+    S.limits = e.rateLimits.map(w => ({ kind: w.kind, used: w.percentUsed, resets: w.resetsAt ?? '' }))
     await write($)
     return next(e)
   })
@@ -650,6 +699,11 @@ export const register: Register = on => {
       guard = arg === 'on'
       await $.store.set('guard', guard)
       return { text: `claude-buddy guard is ${arg}.` }
+    }
+    if (verb === 'name') {
+      const name = e.args.trim().slice(verb.length).replace(/\s+/g, ' ').trim().slice(0, 24)
+      await giveName($, name)
+      return { text: name ? `This session is "${name}" now.` : 'Back to the folder name.' }
     }
     if (verb === 'start') {
       await ensureDaemon($, 'startup')

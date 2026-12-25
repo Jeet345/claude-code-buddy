@@ -58,14 +58,15 @@ import roam  # noqa: E402
 import windows  # noqa: E402
 from alerts import Alerts  # noqa: E402
 from bridge import Bridge  # noqa: E402
-from bubble import Bubble, Panel, Tag  # noqa: E402
+from bubble import Board, Bubble, Panel, Tag  # noqa: E402
 from vector_motion import Spring  # noqa: E402
 from creature import (  # noqa: E402,F401
     BORDER_SPEED, DIZZY_KNOCKS, EDGE_MARGIN, GROUND_MARGIN, PATROL_SPEED, PUFF_SECS,
     SETTLE_SPEED, STALE_SECS, STROLL_SECS, Creature)
 from crowd import Crowd  # noqa: E402,F401
+import pointer  # noqa: E402,F401
 from pointer import ROAM_MODES, SIZES, Pointer  # noqa: E402,F401
-from readout import Readout  # noqa: E402,F401
+from readout import ALL, Readout  # noqa: E402,F401
 from roster import Roster  # noqa: E402
 from sessions import ROOT as SESSIONS_ROOT, SessionStore  # noqa: E402
 
@@ -117,14 +118,16 @@ SLEEP_HZ = 10         # throttled tick rate once he is asleep
 # throttled. That is the same reasoning the sprite version used, applied to a
 # different set of numbers.
 MODE_HZ = {
-    "idle": 30,       # breathing and the occasional blink
+    "idle": 15,       # breathing
     # Drawing him is nearly the whole cost (2ms a frame against 0.1 of logic), and
     # a working day is mostly this posture. The springs are stepped by time, so
     # half the frames is the same motion.
-    "working": 30,
-    "error": 30,
+    "working": 20,
+    "patrol": 30,     # 45px a second: a step and a half a frame
+    "error": 15,
     "sleep": SLEEP_HZ,
 }
+BUSY_HZ = 30          # standing there, but something small is moving
 HIDDEN_HZ = 2         # behind a full-screen app: alerts and the check to come back
 STUMBLE_HZ = 5        # after a frame that raised, until one does not
 STUMBLE_LOG = 60.0    # secs between tracebacks for the same trouble
@@ -135,6 +138,10 @@ LISTEN_AFTER = 20.0   # secs of waiting on you before the headphones go on
 WINCE_SECS = 1.8      # how long a failed step shows on his face
 TAG_SPACE = 12        # px of the window under the floor, for the name at his feet
 CALL_SECS = 2.5       # how long a small one waves when it has something to say
+BOARD_SECS = 12.0     # and the list of them, which takes longer to read
+FETCH_AFTER = 120.0   # secs a prompt waits before he walks over about it
+FETCH_EVERY = 300.0   # and again, this much later
+FETCH_MOST = 3        # times; after that you know
 PIN_SECS = 7.0        # how long a click keeps a session's details up
 
 
@@ -267,6 +274,10 @@ class Deck(Pointer, Readout, Crowd, Gtk.Window):
         # Turning the bubble off leaves the hover panel working, so the
         # information is still one hover away rather than gone.
         self.show_bubble = bool(prefs.get("bubble", True))
+        self.fetch = bool(prefs.get("fetch", True))      # walk over when a prompt goes unanswered
+        self._fetching = False
+        self.board = Board(self.sp.scale)
+        self._over_board = False
         # A short-lived line that outranks the bubble's usual contents. Only ever
         # set in answer to a deliberate gesture, so it is allowed to interrupt.
         self._say = ("", 0.0)
@@ -390,7 +401,7 @@ class Deck(Pointer, Readout, Crowd, Gtk.Window):
             return
         self.sp = vector.Sheet(scale)
         self.creature.sp = self.sp
-        self.bubble, self.panel = Bubble(scale), Panel(scale)
+        self.bubble, self.panel, self.board = Bubble(scale), Panel(scale), Board(scale)
         self._avatars.clear()
         self._sidekicks.clear()
         self._walk.clear()
@@ -478,6 +489,7 @@ class Deck(Pointer, Readout, Crowd, Gtk.Window):
                           "toast": self.alerts.toast, "sound": self.alerts.sound,
                           "scale": self.sp.scale,
                           "roam": self.roam,
+                          "fetch": self.fetch,
                           "ball": self.ball is not None})
             write_whole(PREFS, json.dumps(prefs, indent=2))
         except OSError:
@@ -554,16 +566,75 @@ class Deck(Pointer, Readout, Crowd, Gtk.Window):
         """Who is here, and who has just finished or failed something."""
         if not self.store:
             return
+        gone = [(s, self.roster.name(s.id), self.roster.colour(s.id)) for s in self.store.lost]
+        self.store.lost.clear()
         for sid, words in self.roster.sync(self.store.sessions.values(), now):
             line = f"{self.roster.name(sid)}: {words}"
             print(f"news {line}", flush=True)
             self._news.append((sid, line, self.roster.colour(sid).rgb, now))
             self._calls[sid] = now + CALL_SECS
+        for lost, name, colour in gone:
+            self.mourn(lost, name, colour, now)
         s = self.store.featured(now)
         if s is not None:
             self._shown_name = self.roster.name(s.id)
         colour = self.roster.colour(s.id) if s is not None else None
         self.rig.scarf = colour.rgb if colour else None
+
+    def mourn(self, s, name, colour, now):
+        """A session went silent in the middle of something: its terminal was
+        closed or it crashed. There is no other word of it, so he says so."""
+        name = name or s.project or "a session"
+        print(f"lost {name}", flush=True)
+        if self.store.sessions:
+            self._news.append((s.id, f"{name}: stopped answering", colour.rgb if colour else None, now))
+        else:
+            self.creature.set_mode("error")
+            self.alerts.local("session_died", f"{name} stopped answering", now)
+
+    def update_fetch(self, now):
+        """A prompt nobody answers. The bubble has been up for two minutes and
+        you have not seen it, so he goes where you look: the middle."""
+        a, c = self.alerts.current(), self.creature
+        if a is None or a.rank != 0:
+            self._fetching = False
+            return
+        if c.mode in ("idle", "patrol"):
+            c.last_activity = now              # not the time for a nap
+        if self._fetching and c.arrived:
+            self._fetching = c.arrived = False
+            self.rig.jiggle.nudge(8.0)
+            c.cue("wave")
+        if (not self.fetch or a.fetched >= FETCH_MOST
+                or a.waited(now) < FETCH_AFTER + a.fetched * FETCH_EVERY
+                or c.dragging or c.airborne or c.roam_action or c.mode in ("cue", "wake")):
+            return
+        a.fetched += 1
+        print(f"nobody has answered for {a.waited(now):.0f}s, walking over", flush=True)
+        c.set_mode("idle")
+        self._fetching = c.walk_to(self.win_w / 2, now)
+        if not self._fetching:
+            c.cue("wave")
+
+    def show_session(self, sid):
+        """From the menu: always open, never the second click that closes."""
+        self._pin = None
+        if sid in self.store.sessions:
+            self.look_at(sid)
+
+    def show_all_sessions(self):
+        self._pin = (ALL, time.time() + BOARD_SECS)
+
+    def see_all(self):
+        """Every finished mark and every alarm, taken down at once. A prompt
+        still waits, and its mark says so until you answer it."""
+        for sid in list(self.store.sessions):
+            self.roster.seen(sid)
+        self._news.clear()
+        self._telling = None
+        if self.alerts.ack():
+            self.creature.leave_error()
+        print("all seen", flush=True)
 
     def look_at(self, sid):
         """You clicked a session, his own or a small one: show what it is up to,
@@ -572,8 +643,11 @@ class Deck(Pointer, Readout, Crowd, Gtk.Window):
         shown = self.store.featured(now) if self.store else None
         his = sid is None or (shown is not None and sid == shown.id)
         about = sid or (shown.id if shown else None)
-        again = self._pin is not None and self._pin[0] == (None if his else sid) and now < self._pin[1]
-        self._pin = None if again else (None if his else sid, now + PIN_SECS)
+        # Clicking him with several sessions open asks about all of them.
+        every = sid is None and self.store is not None and len(self.store.sessions) > 1
+        pin = ALL if every else None if his else sid
+        again = self._pin is not None and self._pin[0] == pin and now < self._pin[1]
+        self._pin = None if again else (pin, now + (BOARD_SECS if every else PIN_SECS))
         if about and self.roster.seen(about):
             print(f"seen {self.roster.name(about)}", flush=True)
         self._news = deque(n for n in self._news if n[0] != about)
@@ -742,6 +816,7 @@ class Deck(Pointer, Readout, Crowd, Gtk.Window):
         self.hear_heartbeat(now)
         self.update_roster(now)
         self.creature.update(dt, now)
+        self.update_fetch(now)
         self.update_face(now)
         self.rig.update(dt, self.creature)
         if self.ball is not None:
@@ -773,7 +848,7 @@ class Deck(Pointer, Readout, Crowd, Gtk.Window):
             phase = 0
         # The readout carries a ticking timer, so it goes in the key too - otherwise
         # the elapsed count would only redraw when he happened to move.
-        readout = (self.bubble.text, self.bubble.timer, self.bubble.dot, self.panel.key(),
+        readout = (self.bubble.text, self.bubble.timer, self.bubble.dot, self.panel.key(), self.board.key(),
                    round(self.readout_alpha(now), 2), self.context_level(),
                    round(self._pop.x, 3), round(self._prop_pop.x, 3))
         rect = self.readout_rect(now)
@@ -825,10 +900,25 @@ class Deck(Pointer, Readout, Crowd, Gtk.Window):
             self._last_others = others
             self._last_tags = tags
 
-        # Tick only as fast as the current posture needs. Motion wants 30Hz; standing
-        # still only has to outrun the animation's own fps, and sleeping barely that.
-        return (TICK_HZ if c.dragging or c.falling or c.roam_action
-                or (self.ball and self.ball.moving) else MODE_HZ.get(c.mode, TICK_HZ))
+        return self.wanted_hz(now)
+
+    def wanted_hz(self, now):
+        """Only as many frames as there is movement to show: a frame costs 2ms
+        whatever is in it, and a day of him is mostly breathing."""
+        c = self.creature
+        if (c.dragging or c.falling or c.airborne or c.roam_action or c.dizzy
+                or (self.ball and self.ball.moving)):
+            return TICK_HZ
+        hz = MODE_HZ.get(c.mode, TICK_HZ)
+        if hz < BUSY_HZ and c.mode != "sleep" and (
+                c.anim == "blink" or c.puff_until > now or now < self._react[1]
+                or (self._pointer and now - self._pointer[2] < 1.5)
+                or not (self._pop.settled and self._prop_pop.settled)
+                or self._leaving or any(self._calls.get(s, 0) > now for s, _r in self._avatar_rects)
+                or any(abs(self._walk.get(k, r[0]) - r[0]) > 1 for k, r in self._avatar_rects)
+                or any(abs(self._walk.get("k:" + k, r[0]) - r[0]) > 1 for k, r in self._sidekick_rects)):
+            return BUSY_HZ
+        return hz
 
     def hear_heartbeat(self, now):
         """A long step says nothing for minutes and is not dead: the mod beats
@@ -896,7 +986,7 @@ class Deck(Pointer, Readout, Crowd, Gtk.Window):
         key = None
         if widget.visible:
             key = (type(widget).__name__,
-                   self._panel_sid if widget is self.panel else self._bubble_sid)
+                   self._about(widget))
         if key != self._pop_key:
             if key is not None and (self._pop_key is None or key[0] != self._pop_key[0]):
                 self._pop.snap(0.86)
@@ -1089,8 +1179,9 @@ class Deck(Pointer, Readout, Crowd, Gtk.Window):
         pop = self._pop.x
         rect = self._readout_geometry()
         origin = rect[:2]
-        if self.panel.visible:
-            self.panel.draw(cr, self.readout_cx, self.readout_y, self.win_w,
+        widget = self.readout_widget()
+        if widget is not self.bubble:
+            widget.draw(cr, self.readout_cx, self.readout_y, self.win_w,
                             scale=pop, origin=origin)
         else:
             self.bubble.draw(cr, c.x, self.readout_y, self.win_w,
@@ -1113,7 +1204,7 @@ class Deck(Pointer, Readout, Crowd, Gtk.Window):
         self._say = (text, time.time() + secs)
 
     def set_ball(self, on):
-        """Right-click -> Toys -> Ball. It drops in from the top, near him."""
+        """Right-click -> Play -> Ball. It drops in from the top, near him."""
         if on and self.ball is None:
             x = self.creature.x + random.choice((-1, 1)) * random.uniform(150, 300)
             r = toy.RADIUS * self.sp.scale

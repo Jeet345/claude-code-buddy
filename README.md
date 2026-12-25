@@ -157,7 +157,10 @@ He mirrors the session that most wants you — **waiting on you > failed > runni
 just finished > idle** — and every other live session stands beside him at half size.
 Each one is labelled, so you know which is which without opening anything:
 
-- **A name** at its feet: the project folder, with `#1` and `#2` when two sessions share one.
+- **A name** at its feet: the project folder. When two sessions share one, also the branch
+  (`web-app · feat/login`), or a few words of your first prompt (`web-app · fix login`), or
+  `#1` and `#2` when neither tells them apart. `/buddy name payments` names a session
+  yourself; `/buddy name` alone takes it back.
 - **A colour**, on the name and as a scarf. It stays the same until the session ends, and a
   project gets its old colour back next time if nobody else has it.
 - **The same name and dot in that session's own status line** (mod only), so the tab and the
@@ -170,10 +173,19 @@ When something happens he says who and what, over the one it is about:
 `api: needs permission`, `web-app: done, 4m`, `api #2: tests failed`. This works with the
 speech bubble off too; the bubble setting is about reading out every step.
 
-Hover any of them for its details, or click to keep them up for a few seconds. Names and
+**Click him for the list of all of them:** what each is doing, for how long, context used and
+cost, the ones that need you on top, and how much of each usage limit is gone. Click a line
+for that session. With one session open the click shows its details.
+
+He says so when a usage limit passes 80% and 95%. Sessions whose limits start over at
+different times are on different accounts, and are listed apart. Claude Code does not tell a
+mod which account that is, so there is no account name.
+
+Hover any of them for its details, or click a small one to keep them up for a few seconds. Names and
 colours live in `roster.py` and are kept in `~/.deck-guy/tags.json`.
 The featured session's subagents trail behind him, smaller still, in his scarf colour and
-labelled `agent: Explore` or `3 agents`, and leave when they finish. So: one creature with a
+labelled `agent: Explore` or `3 agents`, and leave when they finish. The other sessions'
+are counted on their names, `web-app +2`. So: one creature with a
 project name per session you have open. A `claude -p` run by a script has no window to go
 back to and gets none.
 
@@ -273,23 +285,26 @@ GTK's linking. `notify.sh` always strips them.
 Drag him with the mouse to move him. In Whole border mode, drag in any direction and
 release to stick to the nearest edge; the edge and position persist in `pos.json`.
 Off and Along the bottom keep horizontal dragging. Hover him for the readout panel.
-**Click him** and he waves, keeps that session's details up for a few seconds, and takes down
-its alert and its "finished" mark; click again to put them away. The small ones work the same.
+**Click him** and he waves, shows the list of sessions, and takes down his own session's alert
+and "finished" mark; click again to put the list away. A small one shows its own details.
 **Right-click him for the menu**, which has:
 
 | Item | Does |
 |---|---|
-| **Speech bubble for every step** | reads out each step as it runs. Off, he only speaks when a session needs you, finishes or fails. Remembered in `prefs.json` |
-| **Desktop notifications** | `notify-send` toasts for alerts. On by default, remembered |
-| **Alert sound** | a beep. **Off** by default, remembered. Independent of the toast |
+| Your sessions | one line each with what it is doing, the ones that need you on top. Click one for its details |
+| Show all sessions / Mark all as seen | the list, and every "finished" mark and alert taken down at once |
+| **Notify me** → Desktop notifications | `notify-send` toasts for alerts. On by default, remembered |
+| **Notify me** → Sound | a beep. **Off** by default, remembered. Independent of the toast |
+| **Notify me** → Walk over if I miss a prompt | a prompt nobody answers for 2 minutes brings him to the middle of the screen to wave, and twice more 5 minutes apart. On by default, remembered |
+| **Notify me** → Speech bubble for every step | reads out each step as it runs. Off, he only speaks when a session needs you, finishes or fails. Remembered in `prefs.json` |
 | **Size** | Small / Medium / Large / Huge, applied live and remembered (`--scale` overrides) |
 | **Roam** | Off (bottom strip only) / Along the bottom (wrap between screen edges) / Whole border (climb walls, turn smoothly around corners and walk upside down on the ceiling). Some idle walks become longer strolls; work and prompts bring him back to the floor. Remembered between runs |
-| **Toys → Ball** | drop a clay ball in. Drag it, flick it to throw it: it bounces off the screen edges and rolls to a stop. When he has nothing to do he watches it, jogs over and kicks it, and hops when a kick bounces well; throw it at him hard and it knocks him off his feet. Remembered |
-| Wave / Jump! / Nap now | play a state on demand |
-| Headphones on | skip the 20s wait and put them on now |
-| Go for a stroll | start a stroll now; in Whole border mode, walk one complete lap |
-| Peek at edge / Slide down wall / Drop from ceiling | in Whole border mode, try the behaviour for his current edge; shown while idle |
-| Costume: … | force a costume, for checking the art |
+| **Play** → Wave / Jump / Nap | play a state on demand |
+| **Play** → Headphones on | skip the 20s wait and put them on now |
+| **Play** → Go for a stroll | start a stroll now; in Whole border mode, walk one complete lap |
+| **Play** → Peek / Slide / Drop | in Whole border mode, try the behaviour for his current edge; shown while idle |
+| **Play** → Ball | drop a clay ball in. Drag it, flick it to throw it: it bounces off the screen edges and rolls to a stop. When he has nothing to do he watches it, jogs over and kicks it, and hops when a kick bounces well; throw it at him hard and it knocks him off his feet. Remembered |
+| **Play** → Dress up | put on any outfit, for checking the art |
 | Quit | stop the daemon, **and keep him stopped** |
 
 **Throw him.** In Whole border mode, drag him and let go while still moving: he flies
@@ -310,7 +325,7 @@ after release; the dragged edge is still remembered for the next restart.
 In Whole border mode he occasionally peeks half out of a side edge, slides down a wall,
 or lets go of the ceiling. Slides roll through the lower corner; drops end with a squash
 and dust. These only happen while idle and stop when work or a prompt arrives. You can
-also start the appropriate behaviour from the right-click menu. Choose Nap now while he
+also start the appropriate behaviour from the right-click menu. Choose Nap while he
 is on the ceiling for a hanging nap, with a gentle sway and zzz drifting down.
 
 The buddy hides while the active X11 application is full-screen, then returns when it

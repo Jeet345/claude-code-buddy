@@ -79,7 +79,7 @@ def _secs(value, fallback):
 class Alert:
     """One thing wanting your attention. `since` is when it *first* appeared."""
 
-    __slots__ = ("session_id", "kind", "message", "since", "level", "acked")
+    __slots__ = ("session_id", "kind", "message", "since", "level", "acked", "fetched")
 
     def __init__(self, session_id, kind, message, since):
         self.session_id = session_id
@@ -87,6 +87,7 @@ class Alert:
         self.message = message
         self.since = since
         self.level = LEVEL_BADGE
+        self.fetched = 0          # times he has walked over about it
         self.acked = False
 
     @property

@@ -533,9 +533,9 @@ if guy.Gdk.Display.get_default():
                     ok("bubble tail faces its supporting edge", widget.tail ==
                        {"floor": "bottom", "ceiling": "top", "left": "left", "right": "right"}[edge])
 
-        for edge, action, label in (("floor", "peek", "Peek at edge"),
-                                    ("right", "slide", "Slide down wall"),
-                                    ("ceiling", "drop", "Drop from ceiling")):
+        for edge, action, label in (("floor", "peek", "Peek round the edge"),
+                                    ("right", "slide", "Slide down the wall"),
+                                    ("ceiling", "drop", "Drop from the ceiling")):
             d.bubble.set("")
             d.panel.set([])
             c.mode, c._cue, c._cue_into = "idle", None, None
@@ -548,7 +548,8 @@ if guy.Gdk.Display.get_default():
                 c.x, c.angle = 100, 0
             labels = []
             with patch.object(guy.Gtk.Menu, "popup_at_pointer",
-                              lambda menu, event: labels.extend(it.get_label() for it in menu.get_children())):
+                              lambda menu, event: labels.extend(it.get_label() for top in menu.get_children()
+                                                                if top.get_submenu() for it in top.get_submenu().get_children())):
                 d.menu(SimpleNamespace(button=3, time=0))
             ok("the menu offers a trick appropriate to the current edge", label in labels)
             d.roam_trick(action)

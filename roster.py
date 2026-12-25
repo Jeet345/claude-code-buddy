@@ -5,7 +5,8 @@ and whether you have seen that it finished.
 With several sessions open, "something finished" is only useful with a name on
 it. Every live session gets:
 
-    a name      its project folder, with #1, #2 when two share one
+    a name      its project folder; when two share one, also its branch, or what
+                it is about, or #1 and #2. Or whatever you call it: /buddy name
     a colour    its own until it ends, and the same one next time if it is free
     a mark      "done" stays until you click him or write in that session again
 
@@ -45,6 +46,8 @@ NAME_MAX = 20           # chars of a project name on a tag
 FAILED_WORDS = {"test": "tests failed", "build": "build failed", "pack": "install failed"}
 FRESH = 15.0            # secs: a failure or an ending older than this is not news
 BACKGROUND_MOST = 600.0  # secs after a turn that background work still holds back "done"
+LIMIT_MARKS = (95, 80)  # percent of a limit at which he says so
+LIMIT_NAMES = {"five_hour": "5-hour limit", "seven_day": "weekly limit", "spend_limit": "spend limit"}
 REMEMBER = 60           # projects whose colour is kept for next time
 
 
@@ -73,8 +76,53 @@ def alert_words(kind, message=""):
     return message
 
 
+def _cut(text, most):
+    return text if len(text) <= most else text[:most - 1] + "…"
+
+
+# ------------------------------------------------------------------- limits
+class Limit:
+    """One rate-limit window of one account, as its sessions report it."""
+
+    def __init__(self, kind, used, resets, sid):
+        self.kind, self.used, self.resets, self.sids = kind, used, resets, [sid]
+
+    @property
+    def title(self):
+        return LIMIT_NAMES.get(self.kind, self.kind.replace("_", " "))
+
+    def words(self, now):
+        at = time.localtime(self.resets)
+        when = time.strftime("%H:%M" if self.resets - now < 20 * 3600 else "%a %H:%M", at)
+        return f"{self.title} {self.used:.0f}% used, resets {when}"
+
+
+def _same(a, b):
+    return abs(a - b) < 1800
+
+
+def limits(sessions, now):
+    """Every window there is a figure for, fullest first. Two sessions whose
+    windows start over together are on one account; it can only have filled up
+    since either spoke, so the higher figure is the later one."""
+    out = []
+    for s in sessions:
+        for kind, used, resets in s.limits:
+            if resets <= now:
+                continue                       # started over since: the figure is history
+            lim = next((o for o in out if o.kind == kind and _same(o.resets, resets)), None)
+            if lim is None:
+                out.append(Limit(kind, used, resets, s.id))
+            else:
+                lim.sids.append(s.id)
+                if used > lim.used:
+                    lim.used = used
+    return sorted(out, key=lambda o: -o.used)
+
+
 class Entry:
-    __slots__ = ("project", "number", "colour", "busy", "unseen", "prompt_ts", "failed_at")
+    KEPT = ("project", "number", "colour", "busy", "unseen", "prompt_ts", "failed_at", "shared")
+    __slots__ = KEPT + ("given", "topic", "branch")
 
     def __init__(self, project="", number=1, colour=0):
         self.project, self.number, self.colour = project, number, colour
@@ -82,14 +130,17 @@ class Entry:
         self.unseen = 0.0              # when the turn you have not looked at ended
         self.prompt_ts = 0.0
         self.failed_at = 0.0
+        self.shared = False            # has had a neighbour in its folder: keep the long name
+        self.given = self.topic = self.branch = ""      # the session file says, every time
 
     def dump(self):
-        return {k: getattr(self, k) for k in self.__slots__}
+        return {k: getattr(self, k) for k in self.KEPT}
 
     @classmethod
     def load(cls, d):
         e = cls(str(d["project"]), int(d["number"]), int(d["colour"]) % len(COLOURS))
         e.busy = d.get("busy") is True
+        e.shared = d.get("shared") is True
         for k in ("unseen", "prompt_ts", "failed_at"):
             setattr(e, k, float(d.get(k) or 0.0))
         return e
@@ -100,6 +151,7 @@ class Roster:
         self.path = path
         self._entries = {}
         self._last_colour = {}         # project -> the colour it had last
+        self._warned = []              # [kind, starts over at, percent said]
         self._saved = None
         self._load()
 
@@ -112,12 +164,17 @@ class Roster:
         e = self._entries.get(sid)
         if e is None:
             return ""
-        # a list first: the socket's thread asks too, while the main loop edits
-        twins = [o for o in list(self._entries.values()) if o.project == e.project]
+        if e.given:
+            return e.given
         name = e.project or "session"
-        if len(name) > NAME_MAX:
-            name = name[:NAME_MAX - 1] + "…"
-        return f"{name} #{e.number}" if len(twins) > 1 or e.number > 1 else name
+        if not e.shared:
+            return _cut(name, NAME_MAX)
+        # a list first: the socket's thread asks too, while the main loop edits
+        others = [o for o in list(self._entries.values()) if o is not e and o.project == e.project]
+        for word in (e.branch, e.topic):
+            if word and all(word not in (o.branch, o.topic) for o in others):
+                return f"{_cut(name, 16)} · {_cut(word, 18)}"
+        return f"{_cut(name, NAME_MAX)} #{e.number}"
 
     def colour(self, sid):
         e = self._entries.get(sid)
@@ -156,7 +213,12 @@ class Roster:
                 e.prompt_ts = s.prompt_ts
             elif s.project and s.project != e.project:
                 e.project, e.number = s.project, self._number(s.project, but=e)
+            e.given, e.topic, e.branch = s.given, s.topic, s.branch
             news += [(s.id, words) for words in self._news(e, s, now)]
+        folders = [e.project for e in self._entries.values()]
+        for e in self._entries.values():
+            e.shared = e.shared or folders.count(e.project) > 1
+        news += self._warn(sessions, now)
         self._save()
         return news
 
@@ -180,6 +242,25 @@ class Roster:
                 out.append(f"done, {ago(s.task_secs)}")
         elif e.busy and s.state in ("idle", "error"):
             e.busy = False                     # you stopped it, or an alert says why
+        return out
+
+    def _warn(self, sessions, now):
+        """A limit running out, once at each mark. All the sessions of an account
+        share its limits, so whichever said so speaks for them."""
+        self._warned = [w for w in self._warned if w[1] > now]
+        out = []
+        for lim in limits(sessions, now):
+            mark = next((m for m in LIMIT_MARKS if lim.used >= m), None)
+            if mark is None:
+                continue
+            said = next((w for w in self._warned if w[0] == lim.kind and _same(w[1], lim.resets)), None)
+            if said is None:
+                self._warned.append([lim.kind, lim.resets, mark])
+            elif said[2] < mark:
+                said[2] = mark
+            else:
+                continue
+            out.append((lim.sids[0], lim.words(now)))
         return out
 
     # ------------------------------------------------------------- assigning
@@ -208,14 +289,15 @@ class Roster:
                 d = json.load(fh)
             self._entries = {str(k): Entry.load(v) for k, v in d["sessions"].items()}
             self._last_colour = {str(k): int(v) % len(COLOURS) for k, v in d["colours"].items()}
+            self._warned = [[str(k), float(at), int(m)] for k, at, m in d.get("warned", [])]
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
-            self._entries, self._last_colour = {}, {}    # missing or mangled: start over
+            self._entries, self._last_colour, self._warned = {}, {}, []    # missing or mangled: start over
 
     def _save(self):
         if self.path is None:
             return
         text = json.dumps({"sessions": {k: e.dump() for k, e in self._entries.items()},
-                           "colours": self._last_colour})
+                           "colours": self._last_colour, "warned": self._warned})
         if text == self._saved:
             return
         self._saved = text

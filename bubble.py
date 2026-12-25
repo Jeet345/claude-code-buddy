@@ -314,6 +314,95 @@ class Tag(_Readout):
         return surf
 
 
+class Board(_Readout):
+    """Every session in one card, a line each, yours to click.
+
+    rows    [(sid, rgb, name, mark, (doing, how long, context, cost)), ...]
+    foot    lines under them, about all of them
+    """
+
+    HEAD = ("doing", "for", "context", "cost")
+
+    def __init__(self, scale):
+        super().__init__(scale)
+        self.rows, self.foot, self.over = [], [], None
+
+    def set(self, rows, foot=()):
+        self.rows, self.foot = list(rows), list(foot)
+
+    @property
+    def visible(self):
+        return bool(self.rows)
+
+    def key(self):
+        return (tuple((r[0],) + tuple(r[2:]) for r in self.rows), tuple(self.foot), self.over)
+
+    ROW_H = TEXT_H + 8
+
+    def row_at(self, y):
+        """The session on the line `y` px down from the top of the card."""
+        i = int((y - PAD - TEXT_H - 4) // self.ROW_H)
+        return self.rows[i][0] if y >= PAD + TEXT_H + 4 and 0 <= i < len(self.rows) else None
+
+    def _build(self):
+        return self._cached((self.key(), self.scale), self._render)
+
+    def _render(self):
+        gap = 16
+        name_w = max(_width(r[2]) for r in self.rows)
+        cols = [max([_width(self.HEAD[i])] + [_width(r[4][i]) for r in self.rows]) for i in range(4)]
+        lead = 20                                   # the dot, or the mark in its place
+        w = PAD * 2 + INSET * 2 + lead + name_w + sum(c + gap for c in cols)
+        w = int(max([w] + [_width(f) + PAD * 2 + INSET * 2 for f in self.foot]))
+        top = PAD + TEXT_H + 4
+        foot_h = len(self.foot) * (TEXT_H + LEAD) + (6 if self.foot else 0)
+        h = int(top + self.ROW_H * len(self.rows) + foot_h + PAD - 4 + SHADOW)
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+        cr = cairo.Context(surf)
+        _frame(cr, w, h, self.scale, tail=False)
+        cr.translate(INSET, 0)
+        _font(cr)
+
+        def cells(texts, base, rgb):
+            x = PAD + lead + name_w + gap
+            cr.set_source_rgb(*rgb)
+            for i, (text, c) in enumerate(zip(texts, cols)):
+                cr.move_to(x if i == 0 else x + c - _width(text), base)     # figures line up right
+                cr.show_text(text)
+                x += c + gap
+
+        cells(self.HEAD, PAD + ASCENT, DIM)
+        for i, (sid, rgb, name, mark, texts) in enumerate(self.rows):
+            y = top + i * self.ROW_H
+            base = y + 4 + ASCENT
+            if sid == self.over:
+                _rounded(cr, PAD - 5, y, w - INSET * 2 - PAD * 2 + 10, self.ROW_H, 5)
+                cr.set_source_rgba(*rgb, 0.18)
+                cr.fill()
+            mid = y + self.ROW_H / 2
+            sign, sign_rgb = MARKS.get(mark, ("", None))
+            if sign:
+                _rounded(cr, PAD - 1, mid - 7, 14, 14, 4)
+                cr.set_source_rgb(*(sign_rgb or rgb))
+                cr.fill()
+                pale = 0.30 * rgb[0] + 0.59 * rgb[1] + 0.11 * rgb[2] > 0.60
+                cr.set_source_rgb(*(INK if not sign_rgb and pale else (1.0, 1.0, 1.0)))
+                cr.move_to(PAD + 6 - _width(sign) / 2, base)
+                cr.show_text(sign)
+            else:
+                _dot(cr, PAD + 6, mid, DOT, rgb)
+            cr.set_source_rgb(*INK)
+            cr.move_to(PAD + lead, base)
+            cr.show_text(name)
+            cells(texts, base, INK if mark or texts[0] != "idle" else DIM)
+        y = top + self.ROW_H * len(self.rows) + 6
+        cr.set_source_rgb(*DIM)
+        for i, line in enumerate(self.foot):
+            cr.move_to(PAD, y + i * (TEXT_H + LEAD) + ASCENT)
+            cr.show_text(line)
+        return surf
+
+
 class Bubble(_Readout):
     """One upright line with a tail toward him, whichever edge he occupies."""
 

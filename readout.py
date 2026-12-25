@@ -15,6 +15,7 @@ from sessions import clock, elide
 
 BUBBLE_GAP = 10       # px between the top of his head and the bubble's tail
 BUBBLE_LINGER = 2.5   # secs the last step stays readable after it ends
+ALL = "*"             # pinned: not one session's details but the list of them
 NEWS_SECS = 5.0       # how long one piece of news stays up
 NEWS_LATE = 60.0      # secs after which it is not worth saying any more
 BUBBLE_FADE = 0.6     # secs it takes to fade out after that
@@ -35,11 +36,19 @@ class Readout:
         on it but him.
         """
         featured = self.store.featured() if self.store else None
-        if self._pin and (now >= self._pin[1] or (self._pin[0] and (
-                not self.store or self._pin[0] not in self.store.sessions))):
-            self._pin = None
+        live = self.store.sessions if self.store else {}
+        if self._pin:
+            about, until = self._pin
+            if about == ALL and self._over_board:
+                until = now + 1.0                  # you are reading it
+            if now >= until or (about == ALL and not live) or (about and about != ALL and about not in live):
+                self._pin = None
+        all_up = self._pin is not None and self._pin[0] == ALL
+        self.board.set(*self.board_rows(now) if all_up else ([],))
+        if not all_up:
+            self._over_board = False
         # Whose details: the one under the pointer, else the one you clicked.
-        self._panel_sid = self._hover_sid or (self._pin[0] if self._pin else None)
+        self._panel_sid = self._hover_sid or (self._pin[0] if self._pin and not all_up else None)
         hovered = self.store.sessions.get(self._panel_sid) if (self.store and self._panel_sid) else None
         s = hovered or featured
         alert = self.alerts.current()
@@ -75,7 +84,7 @@ class Readout:
         if now > self._bubble_until + BUBBLE_FADE:
             self.bubble.set("")
 
-        pinned = self._pin is not None and not self._hover_sid
+        pinned = self._pin is not None and not all_up and not self._hover_sid
         if not (pinned or hovered or self._hover) or (self._quiet_hover and not pinned):
             self.panel.set([])
         elif s:
@@ -103,6 +112,42 @@ class Readout:
         else:
             self.panel.set([("project", "-"), ("step", "no session"),
                             ("elapsed", "-")])
+
+    def board_rows(self, now):
+        """A line for every session, the ones that need you on top, and how much
+        of each limit is gone."""
+        rows = []
+        ranked = sorted(self.store.sessions.values(),
+                        key=lambda s: (-s.priority if s.priority > 2 else -1 if self.roster.unseen(s.id)
+                                       else 0 if s.priority == 2 else 1, -s.ts))
+        for s in ranked:
+            colour = self.roster.colour(s.id)
+            if colour is None:
+                continue
+            mark, since = self.mark_of(s), s.ts
+            if mark in ("wait", "fail"):
+                doing = roster.alert_words(s.alert, s.alert_msg) or "a step failed"
+                a = next((a for a in self.alerts.live.values() if a.session_id == s.id), None)
+                since = a.since if a else s.ts
+            elif s.state == "working":
+                doing, since = s.label or "working", s.prompt_ts
+            elif s.mood.name == "waiting":
+                doing = s.mood.label
+            else:
+                doing = "done, not seen" if mark else "idle"
+            m = s.metrics
+            known = m is not None and m.ok
+            rows.append((s.id, colour.rgb, self.roster.name(s.id), mark,
+                         (elide(doing, 34), roster.ago(now - since),
+                          f"{m.fill * 100:.0f}%" if known and m.context else "-",
+                          prices.money(m.cost) if known else "-")))
+        lims = roster.limits(self.store.sessions.values(), now)
+        foot = []
+        for lim in lims[:4]:
+            several = sum(o.kind == lim.kind for o in lims) > 1      # two accounts: say whose
+            whose = f"  ({elide(', '.join(self.roster.name(i) for i in lim.sids), 40)})" if several else ""
+            foot.append(lim.words(now) + whose)
+        return rows, foot
 
     def _own_alert(self, s):
         a = self.alerts.of(s.id)
@@ -268,7 +313,7 @@ class Readout:
                         (c.x, "left"), (self.win_w - c.x, "right")))[1]
         if edge != "floor":                      # past the name, which is on this side too
             body = self._with_tag(body)
-        about = self._panel_sid if widget is self.panel else self._bubble_sid
+        about = self._about(widget)
         for sid, rect in self._avatar_rects if about else ():
             if sid == about:
                 body, edge = self.drawn_rect(sid, rect), "floor"
@@ -285,6 +330,10 @@ class Readout:
                                  else bx + bw / 2 - rect[0])
         return rect
 
+    def _about(self, widget):
+        """The session a readout is about; None for his own, or all of them."""
+        return self._panel_sid if widget is self.panel else self._bubble_sid if widget is self.bubble else None
+
     def _with_tag(self, body):
         s = self.store.featured() if self.store else None
         mine = next((r for sid, r in self._tag_rects if s is not None and sid == s.id), None)
@@ -297,7 +346,7 @@ class Readout:
 
     def readout_widget(self):
         """Panel over bubble: what you point at outranks what he is saying."""
-        return self.panel if self.panel.visible else self.bubble
+        return self.board if self.board.visible else self.panel if self.panel.visible else self.bubble
 
     @property
     def readout_cx(self):

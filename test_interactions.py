@@ -163,8 +163,17 @@ CR = cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 1920, 400))
 from gi.repository import Gtk  # noqa: E402
 
 MENU_LABELS = []
-Gtk.Menu.popup_at_pointer = lambda self, ev: MENU_LABELS.__setitem__(
-    slice(None), [(c.get_label() or "-") for c in self.get_children()])
+
+
+def every_label(menu):
+    out = []
+    for c in menu.get_children():
+        out.append(c.get_label() or "-")
+        out += every_label(c.get_submenu()) if c.get_submenu() else []
+    return out
+
+
+Gtk.Menu.popup_at_pointer = lambda self, ev: MENU_LABELS.__setitem__(slice(None), every_label(self))
 
 
 # ============================================ 1. click him in every single mode

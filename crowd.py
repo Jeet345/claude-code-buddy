@@ -143,6 +143,10 @@ class Crowd:
         if self._hover_sid and self._hover_sid not in live_ids:
             self._hover_sid = None
 
+    def mark_of(self, s):
+        """What to put on a session's name: it waits, it failed, it is done."""
+        return {4: "wait", 3: "fail"}.get(s.priority) or ("done" if self.roster.unseen(s.id) else "")
+
     def update_tags(self):
         """The name at every pair of feet, and where it goes this frame."""
         sessions = self.store.sessions if self.store else {}
@@ -154,8 +158,10 @@ class Crowd:
             if colour is None:
                 continue                          # not on the roster until the next look
             tag = self._tags.setdefault(sid, Tag())
-            mark = {4: "wait", 3: "fail"}.get(s.priority) or ("done" if self.roster.unseen(sid) else "")
-            tag.set(self.roster.name(sid), colour.rgb, mark)
+            name = self.roster.name(sid)
+            if s.agents and s is not featured:        # his own stand beside him
+                name = f"{name} +{len(s.agents)}"
+            tag.set(name, colour.rgb, self.mark_of(s))
         self._kids_rect = None
         if self._sidekick_rects and self._kids_tag.visible:
             spots = [self.drawn_rect("k:" + k, r) for k, r in self._sidekick_rects]

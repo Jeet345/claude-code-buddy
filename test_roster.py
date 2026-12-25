@@ -138,6 +138,48 @@ check("alerts in two words", [R.alert_words(k, m) for k, m in (
     ["needs permission", "has a question", "stopped on an error", "hit a limit", ""])
 check("how long", [R.ago(x) for x in (7, 252, 3780)], ["7s", "4m", "1h 03m"])
 
+# ------------------------------------------------------- better than #1 and #2
+r = R.Roster()
+r.sync([sess("a", topic="fix login", branch="main")], T)
+check("alone, the folder is enough", r.name("a"), "api")
+two = [sess("a", topic="fix login", branch="main"), sess("b", started=T + 1, topic="write docs", branch="main")]
+r.sync(two, T)
+check("same branch: what each is about", [r.name("a"), r.name("b")], ["api · fix login", "api · write docs"])
+r.sync([two[0], sess("b", started=T + 1, topic="write docs", branch="feat/docs")], T)
+check("different branches: the branch", [r.name("a"), r.name("b")], ["api · main", "api · feat/docs"])
+r.sync([two[0], sess("b", started=T + 1, branch="main")], T)
+check("one that says nothing gets its number", [r.name("a"), r.name("b")], ["api · fix login", "api #2"])
+r.sync([two[0], sess("b", started=T + 1, given="payments")], T)
+check("your own name beats them all", r.name("b"), "payments")
+r.sync(two[:1], T)
+check("alone again, the name you know stays", r.name("a"), "api · main")
+
+# ------------------------------------------------------------------- 3b. limits
+def lim(kind, used, at):
+    iso = time.strftime("%Y-%m-%dT%H:%M:%S.250Z", time.gmtime(at))
+    return {"kind": kind, "used": used, "resets": iso}
+
+
+r = R.Roster()
+soon, late = T + 3600, T + 9000
+check("79% is nobody's business", r.sync([sess("a", limits=[lim("five_hour", 79, soon)])], T), [])
+said = r.sync([sess("a", limits=[lim("five_hour", 82, soon)])], T)
+check("80% is", said, [("a", "5-hour limit 82% used, resets " + time.strftime("%H:%M", time.localtime(soon)))])
+check("once, whichever session says it",
+      r.sync([sess("a", limits=[lim("five_hour", 83, soon)]), sess("b", limits=[lim("five_hour", 84, soon + 5)])], T), [])
+check("95% again", len(r.sync([sess("a", limits=[lim("five_hour", 96, soon)])], T)), 1)
+both = [sess("a", limits=[lim("five_hour", 96, soon)]), sess("b", limits=[lim("five_hour", 85, late)])]
+check("another account has its own", [n[0] for n in r.sync(both, T)], ["b"])
+check("two windows, fullest first", [(o.used, o.sids) for o in R.limits(both, T)], [(96, ["a"]), (85, ["b"])])
+check("one that started over is history", R.limits(both, T + 5000)[0].used, 85)
+check("rubbish limits", S.Session({"limits": [1, {}, {"kind": "x", "resets": "soon"}, {"kind": 3}]}).limits, [])
+check("limits that are not a list", S.Session({"limits": "no"}).limits, [])
+
+# ------------------------------------------------------------------ 3c. silence
+n = time.time()
+ok("one that beats is missed in 20s", sess("a", heartbeat=n - 21, beat=5).stale(n) and not sess("a", heartbeat=n - 19, beat=5).stale(n))
+ok("an older one keeps its 45", not sess("a", heartbeat=n - 40).stale(n) and sess("a", heartbeat=n - 46).stale(n))
+
 # --------------------------------------------------------------- 4. on screen
 if not (os.environ.get("DISPLAY") or os.environ.get("BROADWAY_DISPLAY")):
     print("no display: skipping the window half")
@@ -255,6 +297,155 @@ else:
                (d._kids_rect, d._tag_rects))
             check("in his colour", {r.scarf for r in d._sidekicks.values()}, {d.rig.scarf})
     check("a finished helper leaves", d._sidekick_rects, [])
+
+    # clicking him with several open: all of them, the ones that need you on top
+    d._pin = None
+    for sid in "abc":
+        old = json.loads((S.SESSIONS_DIR / f"{sid}.json").read_text())
+        old.update(heartbeat=time.time(), agents=[], limits=[lim("five_hour", 40, time.time() + 3600)])
+        old["metrics"] = {"context": 50000, "window": 200000, "cost": 1.5}
+        (S.SESSIONS_DIR / f"{sid}.json").write_text(json.dumps(old))
+    look()
+    d.look_at(None)
+    look()
+    ok("the list is up", d.board.visible and d.readout_widget() is d.board)
+    check("a line each", sorted(row[0] for row in d.board.rows), ["a", "b", "c"])
+    check("waiting on top", [row[3] for row in d.board.rows][:2], ["wait", "wait"])
+    check("figures on it", d.board.rows[0][4][2:], ("25%", "~$1.50"))
+    ok("one account, one limit line", len(d.board.foot) == 1 and d.board.foot[0].startswith("5-hour limit 40%"), d.board.foot)
+    bx, by, bw, bh = d._readout_geometry(d.board)
+    ok("all of it on screen", bx >= 0 and by >= 0 and bx + bw <= d.win_w and by + bh <= d.win_h, (bx, by, bw, bh))
+    last = d.board.rows[-1][0]
+    y = next(y for y in range(bh) if d.board.row_at(y) == last) + 3
+    d.on_motion(None, NS(x=bx + 40, y=by + y, x_root=0, y_root=0))
+    look()
+    check("the line under the pointer lights up", d.board.over, last)
+    d._pin = (guy.ALL, 0)
+    look()
+    ok("and it stays up while you read", d.board.visible)
+    click_at(bx + 40, by + y)
+    look()
+    ok("clicking a line shows that session", not d.board.visible and d.panel.visible
+       and d._pin is not None and d._pin[0] in (last, None), d._pin)
+    click_at(c.x, d.ground_y - 40)
+    look()
+    ok("and he brings the list back", d.board.visible)
+    d._pin = None
+    d.on_leave(None, None)
+
+    # helpers of a small one are counted on its name
+    small = next(s for s in "abc" if s != d.store.featured().id)
+    old = json.loads((S.SESSIONS_DIR / f"{small}.json").read_text())
+    (S.SESSIONS_DIR / f"{small}.json").write_text(json.dumps(dict(old, agents=[{"id": "1"}, {"id": "2"}])))
+    look()
+    ok("+2 on a small one", d._tags[small].name.endswith(" +2"), d._tags[small].name)
+
+    # the right-click menu: sessions first, a few groups, Quit last
+    shown = []
+    guy.Gtk.Menu.popup_at_pointer = lambda self, _ev: shown.append(self)
+
+    def items(menu):
+        return {i.get_label() or "-": i for i in menu.get_children()}
+
+    def menu():
+        d.menu(NS(button=3, time=0))
+        return shown[-1]
+
+    d.roster._entries["a"].unseen = time.time()
+    labels = [i.get_label() or "-" for i in menu().get_children()]
+    ok("a line a session, the first waiting on you", "needs permission" in labels[0]
+       and sum(": " in t for t in labels) == 3, labels)
+    check("then the groups", labels[3:], ["Show all sessions", "Mark all as seen", "-", "Notify me", "Size", "Roam",
+                                          "Play", "-", "Quit"])
+    d._pin = None
+    items(menu())["Show all sessions"].activate()
+    look()
+    ok("the list from the menu", d.board.visible)
+    menu().get_children()[1].activate()
+    look()
+    ok("a session's line opens its details", d.panel.visible and not d.board.visible)
+    menu().get_children()[1].activate()
+    look()
+    ok("and never closes them", d.panel.visible)
+    before = (d.sp.scale, d.roam, d.alerts.toast, d.fetch)
+    menu()
+    check("opening it changes nothing", (d.sp.scale, d.roam, d.alerts.toast, d.fetch), before)
+    note = items(items(menu())["Notify me"].get_submenu())
+    note["Walk over if I miss a prompt"].set_active(False)
+    ok("a switch switches, and is kept", not d.fetch and json.loads(guy.PREFS.read_text())["fetch"] is False)
+    items(items(menu())["Notify me"].get_submenu())["Walk over if I miss a prompt"].set_active(True)
+    play = items(items(menu())["Play"].get_submenu())
+    dress = play["Dress up"].get_submenu()
+    check("every outfit has a proper name", [k for k in guy.COSTUMES if k not in guy.pointer.OUTFITS], [])
+    items(dress)["Git"].activate()
+    check("and goes on", d.creature.costume, "git")
+    for label in [k for k in play if k not in ("-", "Dress up", "Ball")]:
+        play[label].activate()
+        look()
+    for size in ("Small", "Huge", "Small"):
+        items(items(menu())["Size"].get_submenu())[size].set_active(True)
+        look()
+    check("size from the menu", d.sp.scale, 3)
+    c = d.creature
+    c.cancel_roam_action()
+    c.set_mode("idle")
+    alarms = {k: al.acked for k, al in d.alerts.live.items()}
+    items(menu())["Mark all as seen"].activate()
+    ok("all seen", not any(d.roster.unseen(x) for x in "abc") and d.alerts.current() is None)
+    for k, was in alarms.items():
+        if k in d.alerts.live:
+            d.alerts.live[k].acked = was
+    d._pin = None
+
+    # nobody answers: he comes to the middle, waves, and goes home on foot after
+    c.x = c.home_x = 200.0
+    c.border_s = c.border_y = None
+    c.angle = 0.0
+    a = next(al for al in d.alerts.live.values() if al.kind == "permission_prompt")
+    for al in d.alerts.live.values():
+        al.acked = al is not a
+    now = time.time()
+    d.update_fetch(now)
+    check("not at once", a.fetched, 0)
+    a.since = now - guy.FETCH_AFTER - 1
+    c.set_mode("working")
+    d.fetch = False
+    d.update_fetch(now)
+    check("not if you turned it off", a.fetched, 0)
+    d.fetch = True
+    seen, step = [], 0.0
+    for i in range(20 * 30):
+        now += 1 / 30
+        c.update(1 / 30, now)
+        d.update_fetch(now)
+        seen.append(c.x)
+        if c.anim == "wave":
+            break
+    ok("he walks to the middle and waves", abs(c.x - d.win_w / 2) < 2 and c.anim == "wave", (c.x, c.anim))
+    ok("on foot", max(abs(p - q) for p, q in zip(seen, seen[1:])) < 8)
+    check("once for now", a.fetched, 1)
+    a.acked = True
+    c.set_mode("idle")
+    seen = []
+    for i in range(40 * 30):
+        now += 1 / 30
+        if c.mode == "idle" and c.x != c.home_x and i % 30 == 0:
+            c.start_patrol(now, 2)
+        c.update(1 / 30, now)
+        seen.append(c.x)
+    ok("then home, on foot too", abs(c.x - c.home_x) <= 160
+       and max(abs(p - q) for p, q in zip(seen, seen[1:])) < 8, (c.x, max(abs(p - q) for p, q in zip(seen, seen[1:]))))
+
+    # a killed terminal: gone in 20 seconds, and he says so
+    write("dead", "web", state="working", beat=5, heartbeat=time.time() - 21)
+    d._news.clear()
+    d._telling = None
+    write("dead2", "shop", state="idle", beat=5, heartbeat=time.time() - 21)
+    look()
+    ok("the dead are gone", "dead" not in d.store.sessions and "dead2" not in d.store.sessions)
+    check("one that was busy is news, an idle one is not", [t for t in (d._telling, *d._news) if t and "stopped answering" in t[1]][0][1:2],
+          ("web: stopped answering",))
+    ok("just the one", sum("stopped" in t[1] for t in (d._telling or (0, ""), *d._news)) == 1)
 
     # up a wall and across the ceiling, the name stays on the screen and off the bubble
     for edge in ("left", "right", "ceiling", "floor"):

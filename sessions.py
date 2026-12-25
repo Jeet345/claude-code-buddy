@@ -17,6 +17,7 @@ happens here, where changing it does not cost a tool call.
 import json
 import os
 import time
+from datetime import datetime
 from pathlib import Path
 
 from gi.repository import Gio, GLib
@@ -30,6 +31,7 @@ STEPS_DIR = ROOT / "steps"          # notify.sh keeps its turn timestamps here
 
 STALE_SECS = 45       # no heartbeat this long and the session is presumed dead
 HOLD_SECS = 20        # an idle featured session keeps the buddy this long
+MISSED_SECS = 20      # ... or this long, from one that beats every few seconds
 REAP_SECS = 5         # how often we look for those
 WAKE_GRACE = 20       # secs after a suspend for a live session to beat again
 LABEL_MAX = 46        # characters of "Tool target" that fit above his head
@@ -167,6 +169,14 @@ class Session:
         self.failure = _text(d.get("failure"))
         self.background = int(_num(d.get("background")))
         self.limit = _num(d.get("limit"))
+        # Each rate-limit window on its own, when it starts over, and what tells
+        # this session from its neighbours: the name you gave it, its branch,
+        # and a few words of what you asked it for.
+        self.limits = [w for w in (_window(v) for v in _list(d.get("limits"))) if w]
+        self.given = _text(d.get("given"))[:24]
+        self.topic = _text(d.get("topic"))[:24]
+        self.branch = _text(d.get("branch"))[:60]
+        self.beat = _num(d.get("beat"))
         if self.source == "mod":
             self.metrics = _metrics(d.get("metrics"))
 
@@ -258,6 +268,9 @@ class Session:
         return max(0.0, self.ts - self.prompt_ts)
 
     def stale(self, now=None, limit=STALE_SECS):
+        # One that says how often it beats can be missed sooner.
+        if self.beat > 0:
+            limit = min(limit, max(MISSED_SECS, self.beat * 4))
         return (now or time.time()) - self.heartbeat > limit
 
     def __repr__(self):
@@ -269,6 +282,21 @@ def _num(v):
         return float(v)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _list(v):
+    return v if isinstance(v, list) else []
+
+
+def _window(v):
+    """(kind, percent used, when it starts over) of one rate-limit window."""
+    if not isinstance(v, dict) or not _text(v.get("kind")):
+        return None
+    try:
+        at = datetime.fromisoformat(_text(v.get("resets")).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+    return v["kind"], _num(v.get("used")), at
 
 
 def _text(v):
@@ -317,6 +345,7 @@ class SessionStore:
         self.stale = stale
         self.metrics = metrics
         self.sessions = {}
+        self.lost = []             # sessions that went silent mid-task, until asked about
         self._readers = {}         # session id -> TranscriptReader
         self._monitor = None
         self._pending = 0
@@ -389,6 +418,8 @@ class SessionStore:
             if old:
                 s.inherit(old)
             if s.state == "ended" or (s.stale(now, self.stale) and now > self._grace_until):
+                if s.state == "working" and s.beat > 0:
+                    self.lost.append(s)
                 _reap(path, s.id)
                 self._readers.pop(s.id, None)
                 continue
@@ -424,7 +455,8 @@ class SessionStore:
                     getattr(s.metrics, "context", 0),
                     round(getattr(s.metrics, "cost", 0.0), 4),
                     len(s.agents), s.phase,
-                    s.background, (s.last or {}).get("at"), (s.failed or {}).get("at"), s.permission_mode)
+                    s.background, (s.last or {}).get("at"), (s.failed or {}).get("at"), s.permission_mode,
+                    s.given, s.topic, s.branch)
                 for k, s in sessions.items()}
 
     def live(self):
