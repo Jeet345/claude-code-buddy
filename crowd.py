@@ -161,6 +161,8 @@ class Crowd:
             name = self.roster.name(sid)
             if s.agents and s is not featured:        # his own stand beside him
                 name = f"{name} +{len(s.agents)}"
+            if s.jobs:
+                name = f"{name} ⚙{len(s.jobs)}"
             tag.set(name, colour.rgb, self.mark_of(s))
         self._kids_rect = None
         if self._sidekick_rects and self._kids_tag.visible:

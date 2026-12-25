@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { guardHit, topic } from '../hooks/rules'
+import { guardHit, topic, jobOf, endsOf } from '../hooks/rules'
 
 const pad = `echo ${'a'.repeat(400)}`
 const bash = (command: string) => guardHit('Bash', { command })
@@ -46,4 +46,15 @@ test('topic: what a prompt is about, or nothing', () => {
     ['कृपया लॉगिन ठीक करें', topic('कृपया लॉगिन ठीक करें')],
   ]
   for (const [prompt, want] of said) expect([prompt, topic(prompt)]).toEqual([prompt, want])
+})
+
+test('jobs: what a call leaves running, and which notices end one', () => {
+  expect(jobOf('Bash', { command: 'make' }, { stdout: '' })).toBe(null)
+  expect(jobOf('Bash', { command: 'make' }, { backgroundTaskId: 'b1' })?.command).toBe('make')
+  expect(jobOf('Monitor', { description: 'CI' }, { taskId: 'm1', timeoutMs: 60_000 })?.most).toBe(60)
+  expect(jobOf('TaskCreate', {}, { taskId: '3' })).toBe(null)          // a to-do, not a job
+  const one = (id: string, more: string) => `<task-notification>\n<task-id>${id}</task-id>${more}</task-notification>`
+  expect(endsOf(one('a', '<status>completed</status>') + one('b', '<event>line</event>') + one('c', '<status>running</status>')))
+    .toEqual([{ id: 'a', status: 'completed' }])
+  expect(endsOf('please look at the build')).toEqual([])
 })

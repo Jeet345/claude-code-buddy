@@ -124,3 +124,29 @@ export function topic(prompt: string, max = 18): string {
   }
   return out.toLowerCase()
 }
+
+/** The background work a call left running, by the id its end will name. */
+export function jobOf(tool: string, input: unknown, result: unknown) {
+  const i = obj(input)
+  const r = obj(result)
+  const id = text(tool === 'Bash' ? r.backgroundTaskId : tool === 'Monitor' || tool === 'Workflow' ? r.taskId : '')
+  if (!id) return null
+  const most = tool === 'Monitor' && typeof r.timeoutMs === 'number' ? r.timeoutMs / 1000 : 0
+  return {
+    id, tool, command: short(i.command, 160),
+    description: short(tool === 'Workflow' ? r.workflowName ?? i.name : i.description, 80), most,
+  }
+}
+
+const OVER = new Set(['completed', 'failed', 'killed', 'stopped'])
+
+/** The ends a task notification tells of. A monitor's event names no end. */
+export function endsOf(notice: string): { id: string; status: string }[] {
+  const out: { id: string; status: string }[] = []
+  for (const part of notice.split('<task-notification>').slice(1)) {
+    const id = /<task-id>([^<]+)<\/task-id>/.exec(part)?.[1]?.trim()
+    const status = /<status>([^<]+)<\/status>/.exec(part)?.[1]?.trim()
+    if (id && status && OVER.has(status)) out.push({ id, status })
+  }
+  return out
+}
